@@ -12,4 +12,5 @@ export type ToastState = {
   kind: "success" | "error" | "info";
   message: string;
   hash?: `0x${string}`;
+  persistent?: boolean;
 };

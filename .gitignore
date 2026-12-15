@@ -9,3 +9,10 @@ cache/
 typechain-types/
 *.tsbuildinfo
 frontend/src/constants/contracts.json.tmp
+
+# Local audit and testing evidence
+/docs/audit/
+*.log
+*.pid
+*.journal
+*.private-key.txt

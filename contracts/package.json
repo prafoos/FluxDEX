@@ -6,13 +6,18 @@
     "compile": "hardhat compile",
     "test": "hardhat test",
     "deploy:testnet": "hardhat run scripts/deploy.ts --network qmsTestnet",
-    "verify:testnet": "hardhat run scripts/verify.ts --network qmsTestnet",
+    "verify:testnet": "hardhat run scripts/verify.ts --network hardhat",
+    "deploy:local": "hardhat run scripts/deploy.ts --network hardhat",
+    "preflight": "hardhat run scripts/preflight.ts --network hardhat",
+    "verify:record": "hardhat run scripts/verify.ts --network hardhat",
+    "release": "hardhat run scripts/release.ts --network hardhat",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox": "^5.0.0",
     "@types/node": "^22.0.0",
     "dotenv": "^16.4.5",
+    "ethers": "^6.17.0",
     "hardhat": "^2.22.17",
     "ts-node": "^10.9.2",
     "typescript": "^5.7.2"

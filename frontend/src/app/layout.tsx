@@ -5,7 +5,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "FluxDEX — Decentralized Exchange",
-  description: "Swap tokens and provide liquidity with FluxDEX on QMS Testnet.",
+  description: "Swap tokens and provide liquidity with FluxDEX on QMS Testnet 2.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

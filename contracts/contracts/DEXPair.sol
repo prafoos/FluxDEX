@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-interface IERC20Pair {
-    function balanceOf(address) external view returns (uint256);
-    function transfer(address, uint256) external returns (bool);
-}
+import "./TokenTransfer.sol";
 
 contract DEXPair {
     string public constant name = "QMS DEX LP";
@@ -36,6 +33,7 @@ contract DEXPair {
 
     constructor(address token0_, address token1_, address factory_) {
         require(token0_ != address(0) && token1_ != address(0), "Pair: zero token");
+        require(token0_.code.length != 0 && token1_.code.length != 0, "Pair: token has no code");
         token0 = token0_;
         token1 = token1_;
         factory = factory_;
@@ -63,8 +61,9 @@ contract DEXPair {
     }
 
     function mint(address to) external lock returns (uint256 liquidity) {
-        uint256 balance0 = IERC20Pair(token0).balanceOf(address(this));
-        uint256 balance1 = IERC20Pair(token1).balanceOf(address(this));
+        require(to != address(0) && to != address(this), "Pair: invalid LP recipient");
+        uint256 balance0 = TokenTransfer.balance(token0, address(this));
+        uint256 balance1 = TokenTransfer.balance(token1, address(this));
         uint256 amount0 = balance0 - reserve0;
         uint256 amount1 = balance1 - reserve1;
         if (totalSupply == 0) {
@@ -81,16 +80,23 @@ contract DEXPair {
         emit Mint(msg.sender, amount0, amount1);
     }
 
-    function burn(address to) external lock returns (uint256 amount0, uint256 amount1) {
-        uint256 liquidity = balanceOf[address(this)];
+    function burn(uint256 liquidity, address to) external lock returns (uint256 amount0, uint256 amount1) {
+        require(liquidity > 0 && balanceOf[msg.sender] >= liquidity, "Pair: invalid LP amount");
+        require(to != address(0) && to != address(this) && to != token0 && to != token1, "Pair: invalid recipient");
         uint256 supply = totalSupply;
-        amount0 = liquidity * IERC20Pair(token0).balanceOf(address(this)) / supply;
-        amount1 = liquidity * IERC20Pair(token1).balanceOf(address(this)) / supply;
+        uint256 balance0 = TokenTransfer.balance(token0, address(this));
+        uint256 balance1 = TokenTransfer.balance(token1, address(this));
+        uint256 credit0 = TokenTransfer.balance(token0, to);
+        uint256 credit1 = TokenTransfer.balance(token1, to);
+        amount0 = liquidity * balance0 / supply;
+        amount1 = liquidity * balance1 / supply;
         require(amount0 > 0 && amount1 > 0, "Pair: insufficient liquidity burned");
-        _burn(address(this), liquidity);
+        _burn(msg.sender, liquidity);
         _safeTransfer(token0, to, amount0);
         _safeTransfer(token1, to, amount1);
-        _update(IERC20Pair(token0).balanceOf(address(this)), IERC20Pair(token1).balanceOf(address(this)));
+        require(_settled(token0, to, amount0, balance0, credit0) && _settled(token1, to, amount1, balance1, credit1),
+            "Pair: inexact token transfer");
+        _update(balance0 - amount0, balance1 - amount1);
         emit Burn(msg.sender, amount0, amount1, to);
     }
 
@@ -100,10 +106,7 @@ contract DEXPair {
         uint256 old1 = reserve1;
         require(amount0Out < old0 && amount1Out < old1, "Pair: insufficient liquidity");
         require(to != token0 && to != token1 && to != address(this), "Pair: invalid recipient");
-        if (amount0Out > 0) _safeTransfer(token0, to, amount0Out);
-        if (amount1Out > 0) _safeTransfer(token1, to, amount1Out);
-        uint256 balance0 = IERC20Pair(token0).balanceOf(address(this));
-        uint256 balance1 = IERC20Pair(token1).balanceOf(address(this));
+        (uint256 balance0, uint256 balance1) = _settleSwap(amount0Out, amount1Out, to);
         uint256 amount0In = balance0 > old0 - amount0Out ? balance0 - (old0 - amount0Out) : 0;
         uint256 amount1In = balance1 > old1 - amount1Out ? balance1 - (old1 - amount1Out) : 0;
         require(amount0In > 0 || amount1In > 0, "Pair: insufficient input");
@@ -133,15 +136,31 @@ contract DEXPair {
     }
 
     function _transfer(address from, address to, uint256 amount) private {
-        require(to != address(0), "Pair: zero recipient");
+        require(to != address(0) && to != address(this), "Pair: invalid LP recipient");
         balanceOf[from] -= amount;
         balanceOf[to] += amount;
         emit Transfer(from, to, amount);
     }
 
+    function _settleSwap(uint256 out0, uint256 out1, address to) private returns (uint256, uint256) {
+        uint256 balance0 = TokenTransfer.balance(token0, address(this));
+        uint256 balance1 = TokenTransfer.balance(token1, address(this));
+        uint256 credit0 = out0 == 0 ? 0 : TokenTransfer.balance(token0, to);
+        uint256 credit1 = out1 == 0 ? 0 : TokenTransfer.balance(token1, to);
+        if (out0 != 0) _safeTransfer(token0, to, out0);
+        if (out1 != 0) _safeTransfer(token1, to, out1);
+        require(_settled(token0, to, out0, balance0, credit0) && _settled(token1, to, out1, balance1, credit1),
+            "Pair: inexact token transfer");
+        return (balance0 - out0, balance1 - out1);
+    }
+
+    function _settled(address token, address to, uint256 amount, uint256 debit, uint256 credit) private view returns (bool) {
+        if (amount == 0) return TokenTransfer.balance(token, address(this)) == debit;
+        return TokenTransfer.exactMovement(token, address(this), to, amount, debit, credit);
+    }
+
     function _safeTransfer(address token, address to, uint256 amount) private {
-        (bool success, bytes memory data) = token.call(abi.encodeWithSelector(IERC20Pair.transfer.selector, to, amount));
-        require(success && (data.length == 0 || abi.decode(data, (bool))), "Pair: transfer failed");
+        TokenTransfer.callTransfer(token, abi.encodeCall(IERC20Settlement.transfer, (to, amount)), "Pair: transfer failed");
     }
 
     function _min(uint256 a, uint256 b) private pure returns (uint256) { return a < b ? a : b; }

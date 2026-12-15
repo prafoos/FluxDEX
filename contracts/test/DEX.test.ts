@@ -25,8 +25,8 @@ describe("QMS DEX", function () {
     const Router = await ethers.getContractFactory("DEXRouter");
     router = await Router.deploy(await factory.getAddress(), await wqms.getAddress());
     const Token = await ethers.getContractFactory("MockERC20");
-    tokenA = await Token.deploy("Token A", "TKA", ethers.parseEther("100000"), ethers.parseEther("1000"));
-    tokenB = await Token.deploy("Token B", "TKB", ethers.parseEther("100000"), ethers.parseEther("1000"));
+    tokenA = await Token.deploy("Token A", "TKA", ethers.parseEther("101000"), ethers.parseEther("1000"), ethers.parseEther("1000"));
+    tokenB = await Token.deploy("Token B", "TKB", ethers.parseEther("101000"), ethers.parseEther("1000"), ethers.parseEther("1000"));
     await tokenA.approve(await router.getAddress(), ethers.MaxUint256);
     await tokenB.approve(await router.getAddress(), ethers.MaxUint256);
     await router.addLiquidity(
@@ -147,7 +147,7 @@ describe("QMS DEX", function () {
     expect(await wqms.totalSupply()).to.be.lt(supplyBeforeSwap);
   });
 
-  it("allows test-token faucet minting", async function () {
+  it("allows test-token faucet distribution", async function () {
     const amount = ethers.parseEther("1000");
     const recipient = await trader.getAddress();
     await asContract(tokenA, trader).faucet();

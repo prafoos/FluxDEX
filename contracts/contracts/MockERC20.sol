@@ -5,7 +5,9 @@ contract MockERC20 {
     string public name;
     string public symbol;
     uint8 public constant decimals = 18;
-    uint256 public totalSupply;
+    uint256 public immutable totalSupply;
+    uint256 public immutable faucetAllocation;
+    uint256 public remainingFaucetInventory;
     uint256 public immutable faucetAmount;
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
@@ -13,14 +15,35 @@ contract MockERC20 {
     event Transfer(address indexed from, address indexed to, uint256 amount);
     event Approval(address indexed owner, address indexed spender, uint256 amount);
 
-    constructor(string memory name_, string memory symbol_, uint256 initialSupply, uint256 faucetAmount_) {
+    constructor(string memory name_, string memory symbol_, uint256 initialSupply, uint256 faucetAllocation_, uint256 faucetAmount_) {
+        require(faucetAmount_ != 0 && faucetAllocation_ >= faucetAmount_ &&
+            faucetAllocation_ <= initialSupply && faucetAllocation_ % faucetAmount_ == 0,
+            "MockERC20: invalid faucet terms");
         name = name_;
         symbol = symbol_;
         faucetAmount = faucetAmount_;
-        _mint(msg.sender, initialSupply);
+        totalSupply = initialSupply;
+        faucetAllocation = faucetAllocation_;
+        remainingFaucetInventory = faucetAllocation_;
+        balanceOf[address(this)] = faucetAllocation_;
+        emit Transfer(address(0), address(this), faucetAllocation_);
+        uint256 operatorAllocation = initialSupply - faucetAllocation_;
+        if (operatorAllocation != 0) {
+            balanceOf[msg.sender] = operatorAllocation;
+            emit Transfer(address(0), msg.sender, operatorAllocation);
+        }
     }
 
-    function faucet() external { _mint(msg.sender, faucetAmount); }
+    function faucetState() external view returns (uint256 supply, uint256 allocation, uint256 claim, uint256 remaining) {
+        return (totalSupply, faucetAllocation, faucetAmount, remainingFaucetInventory);
+    }
+
+    function faucet() external {
+        uint256 remaining = remainingFaucetInventory;
+        require(remaining >= faucetAmount, "MockERC20: faucet exhausted");
+        remainingFaucetInventory = remaining - faucetAmount;
+        _transfer(address(this), msg.sender, faucetAmount);
+    }
 
     function approve(address spender, uint256 amount) external returns (bool) {
         allowance[msg.sender][spender] = amount;
@@ -41,13 +64,6 @@ contract MockERC20 {
         }
         _transfer(from, to, amount);
         return true;
-    }
-
-    function _mint(address to, uint256 amount) private {
-        require(to != address(0), "MockERC20: zero recipient");
-        totalSupply += amount;
-        balanceOf[to] += amount;
-        emit Transfer(address(0), to, amount);
     }
 
     function _transfer(address from, address to, uint256 amount) private {

@@ -1,0 +1,437 @@
+{
+  "schemaVersion": 1,
+  "historical": [
+    "contracts.json"
+  ],
+  "records": [
+    {
+      "build": {
+        "compiler": {
+          "buildId": "0604fcb4d174610bfe98495572dc955e",
+          "evmVersion": "paris",
+          "longVersion": "0.8.24+commit.e11b9ed9",
+          "metadata": {
+            "appendCBOR": true,
+            "bytecodeHash": "ipfs",
+            "useLiteralContent": false
+          },
+          "optimizerEnabled": true,
+          "optimizerRuns": 200,
+          "version": "0.8.24"
+        },
+        "compilerInputHash": "0x9b2c7278a4c85b700af026d603473e634b983d86eedcd6c62b3e94f1ce7c7f1c",
+        "dirty": true,
+        "lockfileHash": "0x046bcf019f1a4cdc0709821eb24de980e0ad80195e35d4298b4b6a7df1d24126",
+        "sourceRevision": "c0f93dc143ab2082573079b316e1e4a36d601edf",
+        "toolchain": {
+          "ethers": "6.17.0",
+          "hardhat": "2.30.0",
+          "node": "v24.21.0",
+          "viem": "2.58.10"
+        }
+      },
+      "confirmation": {
+        "blockHash": "0x054d6177038d75e1f5299ec33c44997366676830af5c0ede475ccde183ebdc9e",
+        "blockNumber": "123440",
+        "kind": "finalized"
+      },
+      "contracts": [
+        {
+          "abiHash": "0x2cd157f2309921ead0fee57ac87d507bf880660a415cdf9dd6f1b82fd5fe77e2",
+          "address": "0x521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+          "blockHash": "0xcba4f43b50276564e99b53a07cd94d3a0c15753441dfa2de2a9202ca815ce71b",
+          "blockNumber": "121825",
+          "constructorArguments": [],
+          "creationHash": "0xeb51c43294a1becbe55a61bd3a4655b416661cfa12ca76a6ed1d7f1698b9ba94",
+          "deployer": "0xe627f012c94f304ebe83a3ec476a3ea33cc7b716",
+          "expectedRuntimeHash": "0xd5fa4303c59a30301bc2931ed438f430c80cc2cbc65b542f3970c00e7d0a8d54",
+          "immutables": [],
+          "initCodeHash": "0xeb51c43294a1becbe55a61bd3a4655b416661cfa12ca76a6ed1d7f1698b9ba94",
+          "linkedLibraries": {},
+          "observedRuntimeHash": "0xd5fa4303c59a30301bc2931ed438f430c80cc2cbc65b542f3970c00e7d0a8d54",
+          "role": "WQMS",
+          "runtimeTemplateHash": "0xd5fa4303c59a30301bc2931ed438f430c80cc2cbc65b542f3970c00e7d0a8d54",
+          "sourceName": "contracts/WQMS.sol:WQMS",
+          "transactionHash": "0x541a7a9ddb683e1631f2a9ccceca9c6340c9c8639dbf25c392dbc8e9fbfc5ae0",
+          "verification": "matched"
+        },
+        {
+          "abiHash": "0x4459bf38679ba3c5faac616ee152616d06c5e545c8acc6e701a04cdf6f40f578",
+          "address": "0x618bad8c14e97fa47b1c860030e7c917df1b86bc",
+          "blockHash": "0xe164dd3c631610d2f4f9bd851968b0cfc121b8861b44598cfd331b8b52a7875f",
+          "blockNumber": "123288",
+          "constructorArguments": [],
+          "creationHash": "0x92d13084797aa643053dc3859c57fae4c8432a3be40069decd5109cb00106310",
+          "deployer": "0xe627f012c94f304ebe83a3ec476a3ea33cc7b716",
+          "expectedRuntimeHash": "0x8406bdcb982ed62d504ce080b78a3363057a144ba17d1f892d075caf58681dbf",
+          "immutables": [],
+          "initCodeHash": "0x92d13084797aa643053dc3859c57fae4c8432a3be40069decd5109cb00106310",
+          "linkedLibraries": {},
+          "observedRuntimeHash": "0x8406bdcb982ed62d504ce080b78a3363057a144ba17d1f892d075caf58681dbf",
+          "role": "DEXFactory",
+          "runtimeTemplateHash": "0x8406bdcb982ed62d504ce080b78a3363057a144ba17d1f892d075caf58681dbf",
+          "sourceName": "contracts/DEXFactory.sol:DEXFactory",
+          "transactionHash": "0x092082b4179cb7b4413b340162676b15154aca61dba3b4821a1d5dbbbd1f9f6e",
+          "verification": "matched"
+        },
+        {
+          "abiHash": "0x507e85d53d3795095b185e0968972b87fb7f7aaf0de737eae6e523a3a23d8873",
+          "address": "0x66a1b31d65ab4f48c58ec4482eae97e75682fbbc",
+          "blockHash": "0xb746285433b8482848e72a63c7f821536d4b26f7cf9d5d155b62a8ea1edb46d8",
+          "blockNumber": "123299",
+          "constructorArguments": [
+            "0x618bad8c14e97fa47b1c860030e7c917df1b86bc",
+            "0x521ebf81ead7ff68fb07790a3143a1c3308ca5d9"
+          ],
+          "creationHash": "0xebbeea9a5fbe781aa035979bcda8d2907a9ea277b36934937961cad20162f983",
+          "deployer": "0xe627f012c94f304ebe83a3ec476a3ea33cc7b716",
+          "expectedRuntimeHash": "0x2c5a25324198b8bd7fd2d84d45097e0fcd290d8c2150ac3e82680f019009df47",
+          "immutables": [
+            {
+              "bytes": "0x000000000000000000000000618bad8c14e97fa47b1c860030e7c917df1b86bc",
+              "id": "1363",
+              "length": 32,
+              "offset": 533
+            },
+            {
+              "bytes": "0x000000000000000000000000618bad8c14e97fa47b1c860030e7c917df1b86bc",
+              "id": "1363",
+              "length": 32,
+              "offset": 6589
+            },
+            {
+              "bytes": "0x000000000000000000000000618bad8c14e97fa47b1c860030e7c917df1b86bc",
+              "id": "1363",
+              "length": 32,
+              "offset": 9054
+            },
+            {
+              "bytes": "0x000000000000000000000000618bad8c14e97fa47b1c860030e7c917df1b86bc",
+              "id": "1363",
+              "length": 32,
+              "offset": 9203
+            },
+            {
+              "bytes": "0x000000000000000000000000618bad8c14e97fa47b1c860030e7c917df1b86bc",
+              "id": "1363",
+              "length": 32,
+              "offset": 9441
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 165
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 673
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 794
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 1087
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 1351
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 1395
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 1506
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 1571
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 1616
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 2181
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 2665
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 2703
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 2865
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 4962
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 5003
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 5153
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 7555
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 7692
+            },
+            {
+              "bytes": "0x000000000000000000000000521ebf81ead7ff68fb07790a3143a1c3308ca5d9",
+              "id": "1365",
+              "length": 32,
+              "offset": 7828
+            }
+          ],
+          "initCodeHash": "0xff081619322da0d8c608ecc1c974743b8ff9dd8b4cca819a2e4e643c2460df49",
+          "linkedLibraries": {},
+          "observedRuntimeHash": "0x2c5a25324198b8bd7fd2d84d45097e0fcd290d8c2150ac3e82680f019009df47",
+          "role": "DEXRouter",
+          "runtimeTemplateHash": "0xc055f517a440da01f06aa82a8b6b435cc54c20a1d6f3b0455b6159ee72f2e1a8",
+          "sourceName": "contracts/DEXRouter.sol:DEXRouter",
+          "transactionHash": "0x0187e99c2352d388177a8d63f3103dde053c639e0b8bf30ade8ae3edc4144e3a",
+          "verification": "matched"
+        },
+        {
+          "abiHash": "0xeec431ca15eec99e46201ca72c6e8b7736fbe83f791d99884cd055cdf7934695",
+          "address": "0xbf65dc8d5b9e3de4c1d32e34385f72fe7ea12415",
+          "blockHash": "0x39bd9b624451a4cf4347889c4b4deaf588c6585469099a879365d8b51d523738",
+          "blockNumber": "123432",
+          "constructorArguments": [
+            "Test USDC",
+            "tUSDC",
+            "1000000000000000000000000",
+            "1000000000000000000000000",
+            "10000000000000000000000"
+          ],
+          "creationHash": "0x4e4cea21764c13099e0ff7548a6de43fa4c093141a0e40d83bccfdf00d7b6159",
+          "deployer": "0xe627f012c94f304ebe83a3ec476a3ea33cc7b716",
+          "expectedRuntimeHash": "0x2de63ed284b9954170435186ddafdc66a8c735772e4e46a631216abeedd7e7cb",
+          "immutables": [
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000",
+              "id": "3373",
+              "length": 32,
+              "offset": 332
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000",
+              "id": "3373",
+              "length": 32,
+              "offset": 419
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000",
+              "id": "3375",
+              "length": 32,
+              "offset": 453
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000",
+              "id": "3375",
+              "length": 32,
+              "offset": 558
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000021e19e0c9bab2400000",
+              "id": "3379",
+              "length": 32,
+              "offset": 487
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000021e19e0c9bab2400000",
+              "id": "3379",
+              "length": 32,
+              "offset": 637
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000021e19e0c9bab2400000",
+              "id": "3379",
+              "length": 32,
+              "offset": 1243
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000021e19e0c9bab2400000",
+              "id": "3379",
+              "length": 32,
+              "offset": 1358
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000021e19e0c9bab2400000",
+              "id": "3379",
+              "length": 32,
+              "offset": 1405
+            }
+          ],
+          "initCodeHash": "0x9af78ebaeb9d3d52e407aff09945f25c1fd99d64189348445d18086b002b4a73",
+          "linkedLibraries": {},
+          "observedRuntimeHash": "0x2de63ed284b9954170435186ddafdc66a8c735772e4e46a631216abeedd7e7cb",
+          "role": "TestUSDC",
+          "runtimeTemplateHash": "0xaa651a3a1ee28a12adc81b98690359855601e6b1aaa81a7265e1eadd5bfca594",
+          "sourceName": "contracts/MockERC20.sol:MockERC20",
+          "transactionHash": "0xdd59813918c33bf7c033ca4364e7a02061c8c84d28811c65474814522e926b78",
+          "verification": "matched"
+        },
+        {
+          "abiHash": "0xeec431ca15eec99e46201ca72c6e8b7736fbe83f791d99884cd055cdf7934695",
+          "address": "0x84e5d11fc1cba4613cc4a2f5dcbef658456cbbcd",
+          "blockHash": "0x054d6177038d75e1f5299ec33c44997366676830af5c0ede475ccde183ebdc9e",
+          "blockNumber": "123440",
+          "constructorArguments": [
+            "Test USDT",
+            "tUSDT",
+            "1000000000000000000000000",
+            "1000000000000000000000000",
+            "10000000000000000000000"
+          ],
+          "creationHash": "0x4e4cea21764c13099e0ff7548a6de43fa4c093141a0e40d83bccfdf00d7b6159",
+          "deployer": "0xe627f012c94f304ebe83a3ec476a3ea33cc7b716",
+          "expectedRuntimeHash": "0x2de63ed284b9954170435186ddafdc66a8c735772e4e46a631216abeedd7e7cb",
+          "immutables": [
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000",
+              "id": "3373",
+              "length": 32,
+              "offset": 332
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000",
+              "id": "3373",
+              "length": 32,
+              "offset": 419
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000",
+              "id": "3375",
+              "length": 32,
+              "offset": 453
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000",
+              "id": "3375",
+              "length": 32,
+              "offset": 558
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000021e19e0c9bab2400000",
+              "id": "3379",
+              "length": 32,
+              "offset": 487
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000021e19e0c9bab2400000",
+              "id": "3379",
+              "length": 32,
+              "offset": 637
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000021e19e0c9bab2400000",
+              "id": "3379",
+              "length": 32,
+              "offset": 1243
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000021e19e0c9bab2400000",
+              "id": "3379",
+              "length": 32,
+              "offset": 1358
+            },
+            {
+              "bytes": "0x00000000000000000000000000000000000000000000021e19e0c9bab2400000",
+              "id": "3379",
+              "length": 32,
+              "offset": 1405
+            }
+          ],
+          "initCodeHash": "0xfd7a9523ffaa7f906d76a7d94f2578e749e3e1ff8991b6765a23b0b6efeb85a7",
+          "linkedLibraries": {},
+          "observedRuntimeHash": "0x2de63ed284b9954170435186ddafdc66a8c735772e4e46a631216abeedd7e7cb",
+          "role": "TestUSDT",
+          "runtimeTemplateHash": "0xaa651a3a1ee28a12adc81b98690359855601e6b1aaa81a7265e1eadd5bfca594",
+          "sourceName": "contracts/MockERC20.sol:MockERC20",
+          "transactionHash": "0xa31a73270256bda9e8c41264fd00fc777cfa03c9c6c638a9db7f0f1c75670e7b",
+          "verification": "matched"
+        }
+      ],
+      "deploymentId": "testnet-d7782fc3b1eeef7533bce7079a2c48cd6d32bf8955c835f0b6b60aca55033768",
+      "digest": "0xdc0c1df81f54693a3521b74efdcc7da5f3614fc4ae383ec6ea5d0e5d766e26a9",
+      "environment": "qms-testnet",
+      "liquidityPolicy": {
+        "nativeBudget": "0",
+        "seeding": "disabled"
+      },
+      "network": {
+        "chainId": 19480,
+        "genesisHash": "0xd6cc3645464c52b28689279443579352b41211474f0ed14b1fb9115b341cc8dc",
+        "genesisSource": "https://raw.githubusercontent.com/qmsfinance/qms-testnet/main/metadata/el_genesis_block_hash.txt",
+        "name": "QMS Testnet 2",
+        "release": "QMS Testnet 2",
+        "rpc": "https://rpc.testnet.qms.finance"
+      },
+      "relationships": {
+        "factory": "0x618bad8c14e97fa47b1c860030e7c917df1b86bc",
+        "testUSDC": "0xbf65dc8d5b9e3de4c1d32e34385f72fe7ea12415",
+        "testUSDT": "0x84e5d11fc1cba4613cc4a2f5dcbef658456cbbcd",
+        "wrapper": "0x521ebf81ead7ff68fb07790a3143a1c3308ca5d9"
+      },
+      "schemaVersion": 1,
+      "status": "verified"
+    }
+  ],
+  "active": [
+    {
+      "chainId": 19480,
+      "genesisHash": "0xd6cc3645464c52b28689279443579352b41211474f0ed14b1fb9115b341cc8dc",
+      "deploymentId": "testnet-d7782fc3b1eeef7533bce7079a2c48cd6d32bf8955c835f0b6b60aca55033768"
+    }
+  ]
+}

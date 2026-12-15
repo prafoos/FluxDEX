@@ -15,6 +15,7 @@ contract DEXFactory {
         require(tokenA != tokenB, "Factory: identical tokens");
         (address token0, address token1) = tokenA < tokenB ? (tokenA, tokenB) : (tokenB, tokenA);
         require(token0 != address(0), "Factory: zero token");
+        require(token0.code.length != 0 && token1.code.length != 0, "Factory: token has no code");
         require(getPair[token0][token1] == address(0), "Factory: pair exists");
         pair = address(new DEXPair(token0, token1, address(this)));
         getPair[token0][token1] = pair;

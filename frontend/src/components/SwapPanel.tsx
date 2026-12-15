@@ -1,97 +1,172 @@
 "use client";
 
-import { ArrowDown, ArrowDownUp, ChevronDown, Settings2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AssetIcon, GlassDialog } from "./GlassDialog";
+
+import { ArrowLeftRight, ArrowDownUp, ChevronDown, Settings2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { formatUnits } from "viem";
-import { useChainId, useSwitchChain } from "wagmi";
+import { useAccount } from "wagmi";
+import { useDeployment } from "./DeploymentProvider";
 import { TokenPicker } from "@/components/TokenPicker";
 import { useSwap } from "@/hooks/useSwap";
 import { useTokenBalance } from "@/hooks/useTokenBalance";
 import { errorMessage } from "@/lib/errors";
-import { qmsTestnet } from "@/constants/chain";
-import { deploymentReady, sameToken, tokens } from "@/lib/tokens";
+import { formatDisplayNumber, formatTokenAmount } from "@/lib/format";
+import { poolAsset } from "@/lib/tokens";
+import { canPair, chooseCounterpart, deploymentTokens } from "@/lib/assetRegistry";
+import { findPool, fundedCounterparts, poolLabels, type PoolEntry } from "@/lib/poolDirectory";
+import { nativeQms, sameToken } from "@/lib/tokenPolicy";
 import type { Token, ToastState } from "@/types";
+import type { SwapQuote } from "@/lib/swapQuote";
 
-function AmountInput({ token, amount, balance, onChange, onChoose }: {
-  token: Token; amount: string; balance?: bigint; onChange: (value: string) => void; onChoose: () => void;
+function AmountInput({ token, amount, balance, maxAmount, onChange, onChoose }: {
+  token?: Token; amount: string; balance?: bigint; maxAmount?: bigint; onChange: (value: string) => void; onChoose: () => void;
 }) {
-  const max = balance === undefined ? "0" : Number(formatUnits(balance, token.decimals)).toLocaleString(undefined, { maximumFractionDigits: 5 });
+  const max = !token || balance === undefined ? "—" : formatTokenAmount(balance, token.decimals);
+  const spendable = token?.native ? maxAmount : balance;
   return (
     <div className="amount-box">
-      <div className="amount-top"><span>{token.symbol === "QMS" ? "You pay" : "Token amount"}</span><span>Balance: {max} <button className="max-btn" onClick={() => onChange(balance ? formatUnits(balance, token.decimals) : "0")}>MAX</button></span></div>
+      <div className="amount-top"><span>You pay</span><span>Balance: {max} <button className="max-btn" disabled={!token || spendable === undefined || spendable === 0n} onClick={() => {
+        if (spendable !== undefined && spendable > 0n) onChange(formatUnits(spendable, token?.decimals ?? 18));
+      }}>MAX</button></span></div>
       <div className="amount-entry">
-        <input inputMode="decimal" value={amount} onChange={(event) => onChange(event.target.value.replace(/[^\d.]/g, ""))} placeholder="0.00" aria-label={`${token.symbol} amount`} />
-        <button className="token-select" onClick={onChoose}><span className={`token-icon ${token.symbol.toLowerCase()}`}>{token.symbol.slice(0, 1)}</span>{token.symbol}<ChevronDown size={16} /></button>
+        <input inputMode="decimal" value={amount} onChange={(event) => onChange(event.target.value.replace(/[^\d.]/g, ""))} placeholder="0.00" aria-label="Input amount" />
+        <button className="token-select" onClick={onChoose}>{token && <AssetIcon symbol={token.symbol} />}{token?.symbol ?? "Select token"}<ChevronDown size={16} /></button>
       </div>
     </div>
   );
 }
 
-export function SwapPanel({ notify }: { notify: (toast: ToastState) => void }) {
-  const [from, setFrom] = useState<Token>(tokens[0]!);
-  const [to, setTo] = useState<Token>(tokens.find((token) => token.symbol === "tUSDC") ?? tokens[1] ?? tokens[0]!);
+export function SwapPanel({ notify, active, visit, pools }: { notify: (toast: ToastState) => void; active: boolean; visit: number; pools: readonly PoolEntry[] }) {
+  const [selectedFrom, setFrom] = useState<Token>(nativeQms);
+  const [selectedTo, setTo] = useState<Token>();
   const [amount, setAmount] = useState("");
   const [slippage, setSlippage] = useState(0.5);
   const [custom, setCustom] = useState("");
   const [picker, setPicker] = useState<"from" | "to">();
+  const [review, setReview] = useState<SwapQuote>();
   const [showSettings, setShowSettings] = useState(false);
-  const chainId = useChainId();
-  const { switchChainAsync } = useSwitchChain();
-  const fromBalance = useTokenBalance(from);
-  const toBalance = useTokenBalance(to);
-  const swap = useSwap(from, to, amount, slippage);
-  const output = !amount || swap.quote === undefined ? "" : formatUnits(swap.quote, to.decimals);
+  const reviewVisit = useRef<number | undefined>(undefined);
+  const confirmingRef = useRef(false);
+  const { isConnected } = useAccount();
+  const { ready, canWrite, lastVerified } = useDeployment();
+  const contracts = lastVerified?.contracts;
+  const assets = deploymentTokens(contracts, lastVerified?.externalAssets);
+  const from: Token = assets.find((asset) => sameToken(asset, selectedFrom)) ?? nativeQms;
+  const to = chooseCounterpart(assets, from, contracts?.WQMS, fundedCounterparts(pools, poolAsset(from)), selectedTo);
+  const pool = findPool(pools, poolAsset(from), poolAsset(to));
+  const pairReady = Boolean(contracts && to && canPair(from, to, contracts.WQMS));
+  const fromBalance = useTokenBalance(from, active);
+  const toBalance = useTokenBalance(to, active);
+  const swap = useSwap(from, to, amount, slippage, active);
+  const output = pool?.status !== "funded" || !to || !amount || swap.quote === undefined ? "" : formatTokenAmount(swap.quote, to.decimals);
+  const reportedQuoteError = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!active || !swap.quoteError) {
+      reportedQuoteError.current = undefined;
+      return;
+    }
+    if (reportedQuoteError.current === swap.quoteError) return;
+    reportedQuoteError.current = swap.quoteError;
+    notify({ kind: "error", message: swap.quoteError });
+  }, [active, notify, swap.quoteError]);
 
   useEffect(() => {
     if (swap.isSuccess) setAmount("");
   }, [swap.isSuccess]);
 
+  useEffect(() => {
+    setReview(undefined);
+  }, [from.address, from.native, to?.address, to?.native, amount, slippage]);
+
   function choose(token: Token) {
+    const counterpart = picker === "from" ? to : from;
+    if (counterpart && !canPair(token, counterpart, contracts?.WQMS)) return;
     if (picker === "from") {
-      if (sameToken(token, to)) setTo(from);
       setFrom(token);
-    } else {
-      if (sameToken(token, from)) setFrom(to);
-      setTo(token);
+      if (to && !sameToken(token, to)) setTo(to);
     }
+    else setTo(token);
     setPicker(undefined);
   }
-  async function submit() {
-    if (chainId !== qmsTestnet.id) {
-      try { await switchChainAsync({ chainId: qmsTestnet.id }); }
-      catch (error) { notify({ kind: "error", message: errorMessage(error) }); }
-      return;
-    }
+  async function prepare() {
     try {
-      const hash = await swap.swap();
-      notify({ kind: "success", message: "Swap confirmed.", hash });
+      const quote = await swap.prepareQuote();
+      reviewVisit.current = visit;
+      setReview(quote);
     } catch (error) {
+      setReview(undefined);
       notify({ kind: "error", message: errorMessage(error) });
     }
   }
-  const impactWarning = (swap.priceImpact ?? 0) > 3;
+  async function confirm() {
+    if (!review || confirmingRef.current) return;
+    confirmingRef.current = true;
+    try {
+      const hash = await swap.swap(review);
+      setReview(undefined);
+      notify({ kind: "success", message: "Swap successful", hash });
+    } catch (error) {
+      notify({ kind: "error", message: errorMessage(error) });
+    } finally {
+      confirmingRef.current = false;
+    }
+  }
+  const impactWarning = Boolean(output) && (swap.priceImpact ?? 0) > 3;
   return (
-    <section className="trade-card">
-      <div className="panel-title"><div><h1>Swap</h1><p>Trade tokens instantly on QMS</p></div><button className="icon-btn" aria-label="Swap settings" onClick={() => setShowSettings(!showSettings)}><Settings2 size={19} /></button></div>
-      {showSettings && <div className="settings-box"><div className="settings-title">Slippage tolerance <span>{slippage}%</span></div><div className="slippage-options">{[0.1, 0.5, 1].map((value) => <button className={slippage === value ? "selected" : ""} key={value} onClick={() => { setSlippage(value); setCustom(""); }}>{value}%</button>)}<input aria-label="Custom slippage" value={custom} placeholder="Custom" inputMode="decimal" onChange={(event) => { setCustom(event.target.value); const value = Number(event.target.value); if (value > 0 && value <= 50) setSlippage(value); }} /></div><small>High slippage can result in an unfavorable trade.</small></div>}
-      <AmountInput token={from} amount={amount} balance={fromBalance.balance} onChange={setAmount} onChoose={() => setPicker("from")} />
-      <div className="switch-row"><span /><button className="switch-token" onClick={() => { setFrom(to); setTo(from); }} aria-label="Switch tokens"><ArrowDown size={16} /></button><span /></div>
+    <section className="trade-card swap-card" data-pool-block={pool?.blockNumber.toString()} data-pool-status={pool?.status}>
+      <div className="panel-title"><span className="panel-icon"><ArrowLeftRight aria-hidden="true" /></span><div><h2>Swap</h2><p>Swap tokens on QMS</p></div><button className="icon-btn" aria-label="Swap settings" aria-expanded={showSettings} onClick={() => setShowSettings(!showSettings)}><Settings2 size={19} /></button></div>
+      {showSettings && <div className="settings-box"><div className="settings-title">Slippage tolerance <span>{slippage}%</span></div><div className="slippage-options">{[0.1, 0.5, 1].map((value) => <button className={slippage === value ? "selected" : ""} key={value} onClick={() => { setSlippage(value); setCustom(""); }}>{value}%</button>)}<input aria-label="Custom slippage percentage" value={custom} placeholder="Custom" inputMode="decimal" onChange={(event) => {
+        const value = event.target.value;
+        if (!/^\d*(?:\.\d{0,2})?$/.test(value)) return;
+        setCustom(value);
+        if (/^(?:\d+(?:\.\d{1,2})?)$/.test(value)) {
+          const parsed = Number(value);
+          if (parsed >= 0 && parsed <= 50) setSlippage(parsed);
+        }
+      }} /></div><small>Range 0–50%. Higher tolerance allows a larger loss relative to the expected output.</small></div>}
+      <AmountInput token={from} amount={amount} balance={fromBalance.balance} maxAmount={from.native ? swap.nativeMax : undefined} onChange={setAmount} onChoose={() => setPicker("from")} />
+      <div className="switch-row"><span /><button className="switch-token" disabled={!pairReady} onClick={() => { if (to) { setFrom(to); setTo(from); } }} aria-label="Switch tokens"><ArrowDownUp size={20} /></button><span /></div>
       <div className="amount-box">
-        <div className="amount-top"><span>You receive</span><span>Balance: {toBalance.balance === undefined ? "—" : Number(formatUnits(toBalance.balance, to.decimals)).toLocaleString(undefined, { maximumFractionDigits: 4 })}</span></div>
-        <div className="amount-entry"><input value={output ? Number(output).toLocaleString(undefined, { maximumFractionDigits: 6 }) : ""} readOnly placeholder="0.00" aria-label="Estimated output" /><button className="token-select" onClick={() => setPicker("to")}><span className={`token-icon ${to.symbol.toLowerCase()}`}>{to.symbol.slice(0, 1)}</span>{to.symbol}<ChevronDown size={16} /></button></div>
+        <div className="amount-top"><span>You receive</span><span>Balance: {!to || toBalance.balance === undefined ? "—" : formatTokenAmount(toBalance.balance, to.decimals)}</span></div>
+        <div className="amount-entry"><input value={output ? output : ""} readOnly placeholder="0.00" aria-label="Estimated output" /><button className="token-select" onClick={() => setPicker("to")}>{to && <AssetIcon symbol={to.symbol} />}{to?.symbol ?? "Select token"}<ChevronDown size={16} /></button></div>
       </div>
       {amount && <div className="quote-details">
-        {swap.isQuoting ? <span>Fetching best quote…</span> : swap.rate !== undefined && <span>1 {from.symbol} ≈ {swap.rate.toLocaleString(undefined, { maximumFractionDigits: 6 })} {to.symbol}</span>}
-        {swap.priceImpact !== undefined && <span className={impactWarning ? "warning-text" : ""}>Price impact {swap.priceImpact.toFixed(2)}%</span>}
+        {swap.isQuoting ? <span>Fetching best quote…</span> : output && swap.rate !== undefined && <span>1 {from.symbol} ≈ {formatDisplayNumber(swap.rate)} {to?.symbol}</span>}
+        {output && swap.priceImpact !== undefined && <span className={impactWarning ? "warning-text" : ""}>Price impact {formatDisplayNumber(swap.priceImpact, 2)}%</span>}
       </div>}
       {impactWarning && <p className="inline-warning">High price impact — this trade may move the pool price significantly.</p>}
-      {!deploymentReady && <p className="inline-warning">DEX contracts are not deployed yet. Deploy to QMS Testnet and reload this page.</p>}
-      {(swap.error || swap.quoteError) && <p className="inline-error">{swap.error ?? swap.quoteError}</p>}
-      <button className="primary-btn" disabled={swap.isSwapping || !amount || !output} onClick={submit}>
-        {swap.isSwapping ? <><span className="spinner" /> Confirming transaction…</> : chainId !== qmsTestnet.id ? "Switch to QMS Testnet" : !amount ? "Enter an amount" : !output ? "No route found" : "Swap"}
+      <button className="primary-btn" disabled={!pairReady || !canWrite || swap.isSwapping || swap.isQuoting || swap.operationBusy || !amount || !output} onClick={prepare}>
+        {swap.isSwapping ? <><span className="spinner" /> Confirming transaction…</> : swap.isQuoting ? <><span className="spinner" /> Preparing quote…</> : swap.operationBusy ? "Transaction in progress" : !ready ? "Swap unavailable" : !pairReady ? "Select two assets" : pool?.status !== "funded" ? (pool ? poolLabels[pool.status] : "Finding pool…") : !isConnected ? "Connect wallet to swap" : !amount ? "Enter an amount" : !output ? "No route found" : "Review swap"}
       </button>
       <div className="fee-note"><ArrowDownUp size={13} /> 0.30% pool fee · Slippage {slippage}%</div>
-      {picker && <TokenPicker onSelect={choose} onClose={() => setPicker(undefined)} />}
+      {active && reviewVisit.current === visit && review && to && pairReady && <GlassDialog label="Review swap" onClose={() => setReview(undefined)} footer={
+        <button className="primary-btn" disabled={swap.isSwapping || swap.operationBusy} onClick={confirm}>
+          {swap.isSwapping ? <><span className="spinner" /> Confirming…</> : "Confirm"}
+        </button>
+      }>
+          <header className="modal-heading"><div><h2>Review swap</h2></div><button className="icon-btn" data-initial-focus onClick={() => setReview(undefined)} aria-label="Cancel review"><X size={19} /></button></header>
+          <div className="review-rows">
+            <div><span>You pay</span><strong>{formatTokenAmount(review.amountIn, from.decimals)} {from.symbol}</strong></div>
+            <div><span>Expected receive</span><strong>{formatTokenAmount(review.amountOutExpected, to.decimals)} {to.symbol}</strong></div>
+            <div><span>Minimum receive</span><strong>{formatTokenAmount(review.amountOutMinimum, to.decimals)} {to.symbol}</strong></div>
+            <div><span>Slippage</span><strong>{(review.slippageBps / 100).toFixed(2).replace(/\.?0+$/, "")}%</strong></div>
+          </div>
+          <details className="review-details">
+            <summary>Details</summary>
+            <div className="review-rows">
+              <div><span>Exact amounts</span><strong>{formatUnits(review.amountIn, from.decimals)} {from.symbol} · {formatUnits(review.amountOutExpected, to.decimals)} {to.symbol} expected · {formatUnits(review.amountOutMinimum, to.decimals)} {to.symbol} minimum</strong></div>
+              <div><span>Route</span><strong>{review.route.map((_, index) => index === 0 ? from.symbol : index === review.route.length - 1 ? to.symbol : "Pool").join(" → ")}</strong></div>
+              <div><span>Pool fee / price impact</span><strong>0.30% · {formatDisplayNumber(review.priceImpactBps / 100, 2)}%</strong></div>
+              <div><span>Recipient</span><strong className="review-address">{review.recipient}</strong></div>
+              <div><span>Approval</span><strong>{review.approvalRequired ? "Required" : "Not required"}</strong></div>
+              <div><span>Transaction deadline</span><strong>{new Date(Number(review.deadline) * 1000).toLocaleTimeString()}</strong></div>
+              <div><span>Quote</span><strong>Refresh quote when necessary</strong></div>
+            </div>
+          </details>
+        </GlassDialog>}
+      {active && picker && <TokenPicker selected={picker === "from" ? from : to} counterpart={picker === "from" ? to : from} onSelect={choose} onClose={() => setPicker(undefined)} />}
     </section>
   );
 }

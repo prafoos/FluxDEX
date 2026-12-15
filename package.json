@@ -12,5 +12,30 @@
     "deploy:testnet": "npm run deploy:testnet --workspace contracts",
     "dev": "npm run dev --workspace frontend",
     "build": "npm run build --workspace frontend"
+  },
+  "overrides": {
+    "mocha": {
+      "serialize-javascript": "7.1.5"
+    },
+    "solc@0.8.26": {
+      "tmp": "0.2.7"
+    },
+    "lodash": "4.18.1",
+    "postcss": "8.5.35",
+    "ws": "8.23.2",
+    "zod": "4.6.7",
+    "next": {
+      "postcss": "8.5.35"
+    },
+    "@reown/appkit": "1.8.19",
+    "@walletconnect/ethereum-provider": "2.26.1",
+    "@walletconnect/utils": "2.26.1",
+    "@walletconnect/core": "2.26.1",
+    "@walletconnect/universal-provider": "2.26.1",
+    "@walletconnect/sign-client": "2.26.1",
+    "valtio": "2.1.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
   }
 }

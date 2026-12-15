@@ -1,12 +1,5 @@
 import "@nomicfoundation/hardhat-toolbox";
-import * as dotenv from "dotenv";
 import { HardhatUserConfig } from "hardhat/config";
-
-dotenv.config({ path: ".env" });
-dotenv.config({ path: "../.env" });
-
-const privateKey = process.env.PRIVATE_KEY;
-const accounts = privateKey ? [privateKey] : [];
 
 const config: HardhatUserConfig = {
   solidity: {
@@ -17,7 +10,7 @@ const config: HardhatUserConfig = {
     qmsTestnet: {
       url: process.env.QMS_TESTNET_RPC || process.env.QMS_TESTNET_RPC_URL || "https://rpc.testnet.qms.finance",
       chainId: 19480,
-      accounts,
+      accounts: [],
     },
   },
   etherscan: {
