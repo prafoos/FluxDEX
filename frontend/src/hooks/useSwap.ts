@@ -119,6 +119,21 @@ export function useSwap(from: Token | undefined, to: Token | undefined, amount: 
     if (!ready || !from || !to || !path) throw new Error("Choose two different eligible assets.");
     if (!account || !publicClient || !routerAddress || !factoryAddress || !fromAddress || !toAddress ||
         amount !== debouncedAmount || amountIn <= 0n) throw new Error("Connect a wallet and enter a valid positive amount.");
+    if (from.native) {
+      const [balance, fees] = await Promise.all([
+        publicClient.getBalance({ address: account }),
+        publicClient.estimateFeesPerGas(),
+      ]);
+      if (balance < amountIn) throw new Error("Insufficient balance.");
+      const maximum = nativeMaxAmount(balance, nativeMaxGas.swap, fees.maxFeePerGas ?? fees.gasPrice);
+      if (maximum === undefined) throw new Error("Unable to verify the QMS gas reserve.");
+      if (amountIn > maximum) throw new Error("Insufficient QMS for gas.");
+    } else {
+      const balance = await publicClient.readContract({
+        address: fromAddress, abi: erc20Abi, functionName: "balanceOf", args: [account],
+      });
+      if (balance < amountIn) throw new Error("Insufficient balance.");
+    }
     const sequence = ++quoteSequence.current;
     setQuoteError(undefined);
     setIsQuoting(true);
@@ -221,6 +236,7 @@ export function useSwap(from: Token | undefined, to: Token | undefined, amount: 
         amountIn: capturedQuote.amountIn.toString(),
         amountOutMinimum: capturedQuote.amountOutMinimum.toString(),
         route: [...capturedQuote.route],
+        pair: capturedQuote.pair,
         recipient: capturedQuote.recipient,
         deadline: capturedQuote.deadline.toString(),
         slippageBps: capturedQuote.slippageBps,
@@ -230,8 +246,14 @@ export function useSwap(from: Token | undefined, to: Token | undefined, amount: 
       });
       const writes: PlannedWrite<GuardedContractWrite>[] = [];
       if (capturedQuote.inputIsNative) {
-        const balance = await operation.boundary("preparing", () => publicClient.getBalance({ address: account }));
+        const [balance, fees] = await operation.boundary("preparing", () => Promise.all([
+          publicClient.getBalance({ address: account }),
+          publicClient.estimateFeesPerGas(),
+        ]));
         if (balance < capturedQuote.amountIn) throw new Error("Insufficient QMS balance for this swap.");
+        const maximum = nativeMaxAmount(balance, nativeMaxGas.swap, fees.maxFeePerGas ?? fees.gasPrice);
+        if (maximum === undefined) throw new Error("Unable to verify the QMS gas reserve.");
+        if (capturedQuote.amountIn > maximum) throw new Error("Insufficient QMS for gas.");
       } else {
         const [balance, allowance] = await operation.boundary("preparing", () => Promise.all([
           publicClient.readContract({

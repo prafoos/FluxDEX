@@ -158,13 +158,15 @@ a:hover { color: var(--blue-dark); }
 .panel-icon { width: clamp(43px, 4vw, 67px); aspect-ratio: 1; }
 .panel-icon svg { width: 59%; height: 59%; stroke-width: 2.2; }
 .icon-btn, .switch-token { width: 39px; height: 39px; }
-.amount-box { padding: 6px 12px; border-radius: var(--field); background: var(--inset); border: 1px solid var(--edge); box-shadow: var(--soft-shadow); }
+.amount-box { padding: 6px 12px; border-radius: var(--field); background: var(--inset); border: 1px solid var(--edge); box-shadow: var(--soft-shadow); transition: border-color 120ms ease, box-shadow 120ms ease; }
+.amount-box:focus-within { border-color: #8fb3d9; box-shadow: 0 0 0 3px rgba(72, 132, 190, 0.16), var(--soft-shadow); }
+.amount-box:focus-within:has(input:focus-visible) { box-shadow: 0 0 0 3px rgba(39, 108, 173, 0.22), var(--soft-shadow); }
 .swap-card .amount-box { padding: clamp(8px, 1.65vh, 17px) 13px; }
 .amount-top, .position-row, .settings-title, .range-label { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .amount-top, .position-row, .fee-note, .quote-details, .liquidity-slippage { font-size: 13px; }
 .amount-top { color: var(--secondary); }
 .amount-entry { display: flex; align-items: center; gap: 8px; }
-.amount-entry input { width: 100%; min-width: 0; font-size: clamp(24px, 2.1vw, 35px); line-height: 1.15; font-weight: 750; background: transparent; }
+.amount-entry input { width: 100%; min-width: 0; border: 0; outline: 0; font-size: clamp(24px, 2.1vw, 35px); line-height: 1.15; font-weight: 750; background: transparent; }
 .amount-entry input::placeholder { color: #49638b; opacity: 1; }
 .max-btn { min-height: 24px; margin-left: 5px; color: var(--blue-dark); font-size: 12px; font-weight: 800; }
 .max-btn:disabled { color: var(--secondary); }

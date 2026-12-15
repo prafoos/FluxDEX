@@ -312,10 +312,11 @@ export function createWalletOperationManager<ConnectorInstance extends object = 
         const invalidated = snapshot?.invalidated ?? false;
         const dispatched = snapshot?.dispatched ?? active?.dispatched ?? false;
         const replaced = snapshot?.phase === "replaced" || snapshot?.phase === "cancelled";
+        const successfulReceipt = snapshot?.receiptStatus === "success";
         update(id, {
           phase: replaced ? snapshot?.phase ?? "replaced" : invalidated
             ? dispatched ? "invalidated-after-submission" : "invalidated-before-submission"
-            : "reverted",
+            : successfulReceipt ? "confirmed" : "reverted",
           error: error instanceof Error ? error.message : "The operation failed.",
         });
         if (!active?.dispatched || snapshot?.receiptStatus) release(id);

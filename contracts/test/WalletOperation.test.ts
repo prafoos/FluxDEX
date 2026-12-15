@@ -230,6 +230,20 @@ describe("wallet operation identity binding", function () {
     assert.equal(state.manager.isBusy(), false);
   });
 
+  it("preserves a validated successful receipt if a later refresh step fails", function () {
+    const state = fixture();
+    const operation = state.manager.begin("swap", { amount: "1" });
+    operation.markDispatched("transaction");
+    operation.recordHash(hash, "transaction");
+    operation.recordReceipt(hash, "success");
+    operation.markFailed(new Error("Updated balances are temporarily unavailable."));
+
+    assert.equal(operation.getState()?.phase, "confirmed");
+    assert.equal(operation.getState()?.receiptStatus, "success");
+    assert.equal(state.manager.isBusy(), false);
+    assert.equal(state.manager.begin("liquidity-add", { amount: "1" }).getState()?.busy, true);
+  });
+
   it("accepts only same-intent repricing and rejects material replacements", function () {
     const expected = { from: accountA, to: target, input: "0x1234", value: 7n };
     const matching = { ...expected, input: "0x1234" };

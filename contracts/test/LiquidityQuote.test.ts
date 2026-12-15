@@ -17,6 +17,7 @@ import {
   withdrawalOutputs,
   type LiquidityQuote,
 } from "../../frontend/src/lib/liquidityQuote";
+import { amountEligibility } from "../../frontend/src/lib/amountEligibility";
 
 const account = getAddress(`0x${"1".repeat(40)}`);
 const router = getAddress(`0x${"2".repeat(40)}`);
@@ -215,5 +216,20 @@ describe("Step 4.1 liquidity quote mathematics", function () {
     const large = 10n ** 80n;
     assert.equal(maxUint256 < large, true);
     assert.throws(() => fundedLpMint(large, 1n, large, 1n, large), /exceeds/);
+  });
+
+  it("blocks upper, lower and auto-calculated liquidity overbalances exactly", function () {
+    const upper = amountEligibility("2", 18, 10n ** 18n, "success");
+    assert.equal(upper.insufficientBalance, true);
+    const lower = amountEligibility("3", 18, 2n * 10n ** 18n, "success");
+    assert.equal(lower.insufficientBalance, true);
+    const corrected = amountEligibility("1", 18, 2n * 10n ** 18n, "success");
+    assert.equal(corrected.insufficientBalance, false);
+  });
+
+  it("keeps unavailable liquidity balances from authorizing review", function () {
+    const missingA = amountEligibility("1", 18, undefined, "loading");
+    const missingB = amountEligibility("1", 18, 10n ** 18n, "success");
+    assert.equal(missingA.balanceUnavailable || missingB.balanceUnavailable, true);
   });
 });

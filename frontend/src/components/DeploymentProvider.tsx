@@ -2,7 +2,7 @@
 
 import { getAccount, getConnections, getConnectorClient, getPublicClient, watchAccount, watchConnections } from "@wagmi/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { encodeFunctionData, keccak256, numberToHex, parseEther, parseEventLogs, toBytes, type Abi, type ContractFunctionParameters, type Hash } from "viem";
+import { encodeFunctionData, isAddress, keccak256, numberToHex, parseEther, toBytes, type Abi, type ContractFunctionParameters, type Hash } from "viem";
 import { sendTransaction } from "viem/actions";
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useAccount, useConfig, usePublicClient, type Connector } from "wagmi";
@@ -20,6 +20,7 @@ import {
   type PlannedWrite, type WalletOperationIdentity, type WalletOperationSession,
 } from "@/lib/walletOperation";
 import { persistTransactionHistory } from "@/lib/transactionHistory";
+import { assertRouterSettlement, assertSubmittedIntent } from "@/lib/routerReceipt";
 
 export type GuardedContractWrite = (ContractFunctionParameters<typeof routerAbi, "payable"> & { value: bigint }) |
   ((ContractFunctionParameters<typeof routerAbi, "nonpayable"> |
@@ -223,14 +224,10 @@ function useDeploymentService() {
     ) {
       if (!client) throw new Error("The verified QMS receipt client is unavailable.");
       const expected = requestData(write.request);
+      let receiptValidated = false;
       try {
         const original = await client.getTransaction({ hash });
-        if (original.from.toLowerCase() !== operation.identity.account.toLowerCase() ||
-            original.to?.toLowerCase() !== expected.to.toLowerCase() ||
-            original.input.toLowerCase() !== expected.data.toLowerCase() ||
-            original.value !== expected.value) {
-          throw new Error("The submitted transaction does not match the authorized account and intent.");
-        }
+        assertSubmittedIntent(original, { ...expected, account: operation.identity.account });
         persistTransactionHistory({
           hash,
           account: operation.identity.account,
@@ -242,6 +239,7 @@ function useDeploymentService() {
           intent: operation.intent,
         });
         let replacementOutcome: "accepted" | "replaced" | "cancelled" | undefined;
+        let receiptHash = hash;
         const receipt = await client.waitForTransactionReceipt({
           hash,
           replacement: {
@@ -259,15 +257,21 @@ function useDeploymentService() {
               value: expected.value,
             }, transaction);
             replacementOutcome = reason === "cancelled" ? "cancelled" : matches ? "accepted" : "replaced";
+            receiptHash = transaction.hash;
             operation.recordReplacement(transaction.hash, replacementOutcome);
           },
           timeout: 180_000,
         });
+        const differentIntent = replacementOutcome === "cancelled" || replacementOutcome === "replaced";
+        if (receipt.transactionHash.toLowerCase() !== receiptHash.toLowerCase() ||
+            !sameAddress(receipt.from, operation.identity.account) ||
+            (!differentIntent && (!receipt.to || !sameAddress(receipt.to, expected.to)))) {
+          throw new Error("The receipt does not match the submitted transaction.");
+        }
         const deploymentRouter = deploymentManifest?.addresses?.DEXRouter;
-        const refreshPoolSnapshot = receipt.status === "success" && write.step === "transaction" &&
-          deploymentRouter && sameAddress(write.request.address, deploymentRouter) &&
-          replacementOutcome !== "cancelled" && replacementOutcome !== "replaced";
-        if (refreshPoolSnapshot) {
+        const routerWrite = write.step === "transaction" && deploymentRouter &&
+          sameAddress(write.request.address, deploymentRouter);
+        if (routerWrite) {
           const blockNumber = numberToHex(receipt.blockNumber);
           const canonical = await bounded(() => client.request({
             method: "eth_getBlockByNumber", params: [blockNumber, false],
@@ -276,25 +280,21 @@ function useDeploymentService() {
             throw new Error("The transaction receipt block could not be confirmed as canonical.");
           }
         }
-        if (receipt.status === "success" && write.step === "transaction" &&
-            deploymentRouter && sameAddress(write.request.address, deploymentRouter) &&
-            additionalAddresses.length > 0) {
-          const pair = additionalAddresses[additionalAddresses.length - 1];
+        if (routerWrite && receipt.status === "success" && !differentIntent) {
           const operationType = operation.getState()?.type;
-          if (operationType === "swap") {
-            const swaps = parseEventLogs({ abi: pairAbi, eventName: "Swap", logs: receipt.logs });
-            if (!swaps.some((event) => sameAddress(event.address, pair) &&
-                sameAddress(event.args.sender, deploymentRouter) &&
-                sameAddress(event.args.to, operation.identity.account))) {
-              throw new Error("The canonical receipt has no matching verified Swap event.");
+          if (operationType === "swap" || operationType === "liquidity-remove") {
+            const pair = operation.intent.pair;
+            const recipient = operation.intent.recipient;
+            const wrapper = deploymentManifest?.addresses?.WQMS;
+            if (typeof pair !== "string" || !isAddress(pair) ||
+                typeof recipient !== "string" || !isAddress(recipient) ||
+                !wrapper || !isAddress(wrapper)) {
+              throw new Error("The reviewed pair, recipient, or verified WQMS address is missing.");
             }
-          } else if (operationType === "liquidity-remove") {
-            const burns = parseEventLogs({ abi: pairAbi, eventName: "Burn", logs: receipt.logs });
-            if (!burns.some((event) => sameAddress(event.address, pair) &&
-                sameAddress(event.args.sender, deploymentRouter) &&
-                sameAddress(event.args.to, operation.identity.account))) {
-              throw new Error("The canonical receipt has no matching verified LP Burn event.");
-            }
+            assertRouterSettlement(receipt, {
+              ...expected, account: operation.identity.account, recipient,
+              router: expected.to, pair, wrapper,
+            });
           }
         }
         persistTransactionHistory({
@@ -310,22 +310,26 @@ function useDeploymentService() {
           blockHash: receipt.blockHash,
           intent: operation.intent,
         });
-        operation.recordReceipt(receipt.transactionHash, receipt.status);
-        reconciliations.delete(operation.id);
-        if (receipt.status === "success") {
-          const verified = await verifier.check(receipt);
-          await invalidateOperationQueries(operation.identity, write.request, additionalAddresses);
-          if (verified.status !== "ready") {
-            throw new Error("Transaction confirmed. Updated balances or reserves are temporarily unavailable.");
+        receiptValidated = true;
+        try {
+          if (receipt.status === "success") {
+            const verified = await verifier.check(receipt);
+            await invalidateOperationQueries(operation.identity, write.request, additionalAddresses);
+            if (verified.status !== "ready" && !differentIntent) {
+              throw new Error("Transaction confirmed. Updated balances or reserves are temporarily unavailable.");
+            }
           }
+        } finally {
+          operation.recordReceipt(receipt.transactionHash, receipt.status);
+          reconciliations.delete(operation.id);
         }
-        if (replacementOutcome === "cancelled" || replacementOutcome === "replaced") {
+        if (differentIntent) {
           throw new Error("A different transaction replaced this request. No further writes were submitted.");
         }
         if (receipt.status !== "success") throw new Error("The transaction reverted on-chain.");
         return receipt;
       } catch (error) {
-        if (!operation.getState()?.receiptStatus) {
+        if (!receiptValidated) {
           operation.markReceiptUnknown(error);
           reconciliations.set(operation.id, async () => {
             await waitForReceipt(operation, hash, write, additionalAddresses);

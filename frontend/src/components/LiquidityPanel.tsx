@@ -10,7 +10,7 @@ import { TokenPicker } from "@/components/TokenPicker";
 import { useLiquidity } from "@/hooks/useLiquidity";
 import { useTokenBalance } from "@/hooks/useTokenBalance";
 import { errorMessage } from "@/lib/errors";
-import { parseTokenAmount } from "@/lib/tokenPolicy";
+import { acceptDecimalInput, parseTokenAmount } from "@/lib/tokenPolicy";
 import { poolAsset } from "@/lib/tokens";
 import { canPair, chooseCounterpart, deploymentTokens } from "@/lib/assetRegistry";
 import { curatedPairs, findPool, fundedCounterparts, poolLabels, type PoolEntry } from "@/lib/poolDirectory";
@@ -19,6 +19,7 @@ import type { Token, ToastState } from "@/types";
 import { Droplet, ChevronDown, Plus, Minus, ArrowDown, X } from "lucide-react";
 import { liquidityCounterpart, type LiquidityQuote } from "@/lib/liquidityQuote";
 import { formatDisplayNumber, formatTokenAmount } from "@/lib/format";
+import { amountEligibility, balanceStatus } from "@/lib/amountEligibility";
 
 function PairToken({ token, onClick }: { token?: Token; onClick: () => void }) {
   return <button className="token-select" onClick={onClick}>{token && <AssetIcon symbol={token.symbol} />}{token?.symbol ?? "Select token"}<ChevronDown size={16} /></button>;
@@ -61,6 +62,7 @@ export function LiquidityPanel({ notify, active, visit, pools }: { notify: (toas
   const pairReady = Boolean(contracts && tokenB && canPair(tokenA, tokenB, contracts.WQMS));
   const balanceA = useTokenBalance(tokenA, active);
   const balanceB = useTokenBalance(tokenB, active);
+  const nativeBalance = useTokenBalance(nativeQms, active);
   const lp = useLiquidity(tokenA, tokenB, amountA, amountB, lastEdited, active);
   const price = lp.initial && tokenB ? initialPrice(lp.amountA, lp.amountB, tokenA, tokenB) : undefined;
 
@@ -106,11 +108,11 @@ export function LiquidityPanel({ notify, active, visit, pools }: { notify: (toas
 
   function setFirst(value: string) {
     setLastEdited("A");
-    setAmountA(value);
+    setAmountA(acceptDecimalInput(amountA, value, tokenA.decimals));
   }
   function setSecond(value: string) {
     setLastEdited("B");
-    setAmountB(value);
+    setAmountB(acceptDecimalInput(amountB, value, tokenB?.decimals ?? 18));
   }
   async function addLiquidity() {
     const revision = ++reviewRevision.current;
@@ -158,6 +160,41 @@ export function LiquidityPanel({ notify, active, visit, pools }: { notify: (toas
     finally { confirmingRef.current = false; }
   }
   const lpDisplay = lp.lpBalance ? formatTokenAmount(lp.lpBalance, 18) : ready ? "0" : "—";
+  const eligibilityA = amountEligibility(
+    lp.amountA,
+    tokenA.decimals,
+    balanceA.balance,
+    balanceStatus(balanceA.status, balanceA.balance, balanceA.isLoading),
+    tokenA.native ? lp.nativeMax : undefined,
+    tokenA.native,
+  );
+  const eligibilityB = amountEligibility(
+    lp.amountB,
+    tokenB?.decimals ?? 18,
+    balanceB.balance,
+    balanceStatus(balanceB.status, balanceB.balance, balanceB.isLoading),
+    tokenB?.native ? lp.nativeMax : undefined,
+    Boolean(tokenB?.native),
+  );
+  const addEmpty = eligibilityA.empty || eligibilityB.empty;
+  const addInvalid = eligibilityA.invalid || eligibilityB.invalid;
+  const addInsufficient = eligibilityA.insufficientBalance || eligibilityB.insufficientBalance;
+  const insufficientNativeGas = eligibilityA.insufficientNativeGas || eligibilityB.insufficientNativeGas;
+  const addBalanceUnavailable = eligibilityA.balanceUnavailable || eligibilityB.balanceUnavailable;
+  const addDisabled = !pairReady || !canWrite || lp.busy || lp.operationBusy || !address ||
+    addEmpty || addInvalid || addInsufficient || insufficientNativeGas || addBalanceUnavailable ||
+    (!lp.funded && !lp.initial) ||
+    reviewPhase === "preparing";
+  const addLabel = lp.busy ? "Confirming…" :
+    lp.operationBusy ? "Transaction in progress" :
+    !pairReady ? "Select two assets" :
+    !address ? "Connect wallet" :
+    addEmpty ? "Enter amount" :
+    addInvalid ? "Invalid amount" :
+    addInsufficient ? "Insufficient balance" :
+    insufficientNativeGas ? "Insufficient QMS for gas" :
+    reviewPhase === "preparing" ? "Preparing review…" :
+    !lp.funded && !lp.initial ? "No route found" : "Add liquidity";
   return (
     <section className="trade-card liquidity-card" data-review-phase={reviewPhase}
       data-review-attempts={reviewAttempts} data-native-max={lp.nativeMax?.toString()}>
@@ -165,13 +202,13 @@ export function LiquidityPanel({ notify, active, visit, pools }: { notify: (toas
       <div className="segmented"><button aria-pressed={mode === "add"} className={mode === "add" ? "active" : ""} onClick={() => setMode("add")}><Plus size={15} /> Add</button><button aria-pressed={mode === "remove"} className={mode === "remove" ? "active" : ""} onClick={() => setMode("remove")}><Minus size={15} /> Remove</button></div>
       <div className="liquidity-slippage"><span>Slippage</span>{[0, 0.5, 1].map((value) => <button key={value} className={slippage === value ? "selected" : ""} onClick={() => setSlippage(value)}>{value}%</button>)}</div>
       {mode === "add" ? <>
-        <div className="amount-box"><div className="amount-top"><span>Token A {lp.amountAApproximate && <abbr title="Rounded for display; the quote uses the exact calculated amount">≈</abbr>}</span><span>Balance {balanceA.balance === undefined ? "—" : formatTokenAmount(balanceA.balance, tokenA.decimals)}{maxA !== undefined && <button className="max-btn" disabled={maxA === 0n} onClick={() => setFirst(formatUnits(maxA, tokenA.decimals))}>MAX</button>}</span></div><div className="amount-entry"><input aria-label="Token A amount" value={lp.amountA} onChange={(event) => setFirst(event.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" placeholder="0.00" /><PairToken token={tokenA} onClick={() => setPicker("a")} /></div></div>
+        <div className="amount-box"><div className="amount-top"><span>Token A {lp.amountAApproximate && <abbr title="Rounded for display; the quote uses the exact calculated amount">≈</abbr>}</span><span>Balance {balanceA.balance === undefined ? "—" : formatTokenAmount(balanceA.balance, tokenA.decimals)}{maxA !== undefined && <button className="max-btn" disabled={maxA === 0n} onClick={() => setFirst(formatUnits(maxA, tokenA.decimals))}>MAX</button>}</span></div><div className="amount-entry"><input aria-label="Token A amount" value={lp.amountA} onChange={(event) => setFirst(event.target.value)} inputMode="decimal" placeholder="0.00" /><PairToken token={tokenA} onClick={() => setPicker("a")} /></div></div>
         <div className="switch-row"><span /><span className="plus-indicator"><Plus size={16} /></span><span /></div>
-        <div className="amount-box"><div className="amount-top"><span>Token B {lp.amountBApproximate && <abbr title="Rounded for display; the quote uses the exact calculated amount">≈</abbr>}</span><span>Balance {!tokenB || balanceB.balance === undefined ? "—" : formatTokenAmount(balanceB.balance, tokenB.decimals)}{tokenB && maxB !== undefined && <button className="max-btn" disabled={maxB === 0n} onClick={() => setSecond(formatUnits(maxB, tokenB.decimals))}>MAX</button>}</span></div><div className="amount-entry"><input aria-label="Token B amount" value={lp.amountB} onChange={(event) => setSecond(event.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" placeholder="0.00" /><PairToken token={tokenB} onClick={() => setPicker("b")} /></div></div>
+        <div className="amount-box"><div className="amount-top"><span>Token B {lp.amountBApproximate && <abbr title="Rounded for display; the quote uses the exact calculated amount">≈</abbr>}</span><span>Balance {!tokenB || balanceB.balance === undefined ? "—" : formatTokenAmount(balanceB.balance, tokenB.decimals)}{tokenB && maxB !== undefined && <button className="max-btn" disabled={maxB === 0n} onClick={() => setSecond(formatUnits(maxB, tokenB.decimals))}>MAX</button>}</span></div><div className="amount-entry"><input aria-label="Token B amount" value={lp.amountB} onChange={(event) => setSecond(event.target.value)} inputMode="decimal" placeholder="0.00" /><PairToken token={tokenB} onClick={() => setPicker("b")} /></div></div>
         <div className="position-row"><span>Pool</span><span>{pool ? poolLabels[pool.status] : tokenB ? `${tokenA.symbol} / ${tokenB.symbol}` : "Select a pair"}</span></div>
         {lp.initial && <div className="position-row"><span>Initial price</span><span>{price ? `1 ${tokenA.symbol} = ${price} ${tokenB?.symbol}` : "Enter both amounts to set the price"}</span></div>}
         <div className="position-row"><span>Estimated pool share</span><span>{lp.amountA && lp.amountB ? "Calculated on deposit" : "—"}</span></div>
-        <button className="primary-btn" disabled={!pairReady || !canWrite || lp.busy || lp.operationBusy || !address || !lp.amountA || !lp.amountB || (!lp.funded && !lp.initial) || reviewPhase === "preparing"} onClick={addLiquidity}>{lp.busy ? <><span className="spinner" /> Confirming…</> : lp.operationBusy ? "Transaction in progress" : !pairReady ? "Select two assets" : !address ? "Connect wallet to add" : reviewPhase === "preparing" ? "Preparing review…" : "Add liquidity"}</button>
+        <button className="primary-btn" disabled={addDisabled} onClick={addLiquidity}>{lp.busy || lp.operationBusy || reviewPhase === "preparing" ? <><span className="spinner" /> {addLabel}</> : addLabel}</button>
       </> : <>
         <div className="position-card"><div className="position-card-header"><span className="token-pair-icons"><i>{tokenA.symbol.slice(0, 1)}</i><i>{tokenB?.symbol.slice(0, 1) ?? "—"}</i></span><div><strong>{tokenA.symbol} / {tokenB?.symbol ?? "—"}</strong><small>FluxDEX · 0.30% fee</small></div><button className="change-pair" onClick={() => setPicker(tokenB ? "a" : "b")}>Change</button></div>
           <div className="position-stats"><span>LP balance</span><strong>{lpDisplay}</strong><span>Your pool share</span><strong>{lp.share === undefined ? "—" : `${formatDisplayNumber(lp.share, 4)}%`}</strong></div>
@@ -180,7 +217,12 @@ export function LiquidityPanel({ notify, active, visit, pools }: { notify: (toas
           <div className="range-label"><span>Remove amount</span><strong>{percent}%</strong></div>
           <input className="range-input" aria-label="Percentage of liquidity to remove" type="range" min="1" max="100" value={percent} onChange={(event) => setPercent(Number(event.target.value))} />
           <div className="range-quick">{[25, 50, 75, 100].map((value) => <button key={value} className={percent === value ? "selected" : ""} onClick={() => setPercent(value)}>{value}%</button>)}</div>
-          <button className="primary-btn" disabled={!pairReady || !canWrite || lp.busy || lp.operationBusy || reviewPhase === "preparing"} onClick={removeLiquidity}>{lp.busy ? <><span className="spinner" /> Confirming…</> : lp.operationBusy ? "Transaction in progress" : <><ArrowDown size={16} /> Remove {percent}% liquidity</>}</button>
+          <button className="primary-btn" disabled={!pairReady || !canWrite || lp.busy || lp.operationBusy || reviewPhase === "preparing" ||
+            nativeBalance.status !== "success" || nativeBalance.balance === undefined || lp.nativeMax === undefined ||
+            lp.nativeMax === 0n} onClick={removeLiquidity}>{lp.busy ? <><span className="spinner" /> Confirming…</> : lp.operationBusy ? "Transaction in progress" : !address ? "Connect wallet" :
+              nativeBalance.status !== "success" || nativeBalance.balance === undefined || lp.nativeMax === undefined ? "Insufficient QMS for gas" :
+              lp.nativeMax === 0n ? "Insufficient QMS for gas" :
+              <><ArrowDown size={16} /> Remove {percent}% liquidity</>}</button>
         </> : <div className="empty-position">{ready ? "No active LP position found for this pair." : "Loading position…"}</div>}
       </>}
       {active && reviewVisit.current === visit && reviewQuote && tokenB && pairReady && <GlassDialog label="Review liquidity" onClose={() => setReviewQuote(undefined)} footer={

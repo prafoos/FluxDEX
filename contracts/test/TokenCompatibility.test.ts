@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { ethers, network } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import { formatUnits, maxUint256 } from "viem";
-import { assetAddress, assetRole, nativeQms, parseTokenAmount, sameToken } from "../../frontend/src/lib/tokenPolicy";
+import { acceptDecimalInput, assetAddress, assetRole, nativeQms, parseTokenAmount, sameToken, validateDecimalInput } from "../../frontend/src/lib/tokenPolicy";
 
 const Mode = { exact: 0, noReturn: 1, falseReturn: 2, malformed: 3, noMovement: 4, revert: 5, short: 6, extra: 7 } as const;
 const scales = [6, 8, 18];
@@ -68,6 +68,22 @@ describe("Step 2.3 token compatibility", function () {
     }
     for (const invalid of [NaN, -1, 256, 0.5]) expect(() => parseTokenAmount("1", invalid)).to.throw();
     expect(() => parseTokenAmount(String(maxUint256 + 1n), 0)).to.throw("uint256");
+  });
+
+  it("validates decimal editing, paste and token precision without floating-point conversion", function () {
+    for (const value of ["", "0.", "0.000001", "0.00000001", "1.2"]) {
+      expect(validateDecimalInput(value, 18).status).not.to.equal("invalid");
+    }
+    for (const value of ["0.....", "1.2.3", "-1", "1e3", "abc", "1,000", "1.0000000000000000001"]) {
+      expect(validateDecimalInput(value, 18).status).to.equal("invalid");
+    }
+    expect(validateDecimalInput("0.000001", 6).status).to.equal("valid");
+    expect(validateDecimalInput("0.0000001", 6).status).to.equal("invalid");
+    expect(validateDecimalInput("0.00000001", 8).amount).to.equal(1n);
+    expect(validateDecimalInput("0.", 18).status).to.equal("intermediate");
+    expect(validateDecimalInput("", 18).status).to.equal("empty");
+    expect(acceptDecimalInput("1.", "1.2.3", 18)).to.equal("1.");
+    expect(acceptDecimalInput("1.", "1.2", 18)).to.equal("1.2");
   });
 
   it("settles optional no-return pulls and outputs exactly and retains the fee across both directions", async function () {

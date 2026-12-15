@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { nativeMaxAmount, nativeMaxGas } from "@/lib/nativeMax";
-import { encodeFunctionData, zeroAddress, type Address, type Hash } from "viem";
+import { encodeFunctionData, formatUnits, zeroAddress, type Address, type Hash } from "viem";
 import { useAccount, usePublicClient, useReadContract, useReadContracts } from "wagmi";
 import { useDeployment, useGuardedWrite, type GuardedContractWrite } from "@/components/DeploymentProvider";
 import { erc20Abi, factoryAbi, pairAbi, routerAbi } from "@/constants/abis";
@@ -109,12 +109,7 @@ export function useLiquidity(tokenA: Token | undefined, tokenB: Token | undefine
     try {
       const result = liquidityCounterpart(amount, reserveIn, reserveOut);
       if (result <= 0n) return { value: "", approximate: false };
-      const formatted = formatTokenAmount(result, decimals);
-      const approximate = formatted.startsWith("≈ ") || formatted.startsWith("<");
-      return {
-        value: formatted.startsWith("≈ ") ? formatted.slice(2) : formatted.startsWith("<") ? formatted.slice(1) : formatted,
-        approximate,
-      };
+      return { value: formatUnits(result, decimals), approximate: false };
     } catch { return { value: "", approximate: false }; }
   }
   const derivedA = funded && lastEdited === "B" && tokenA
@@ -133,7 +128,7 @@ export function useLiquidity(tokenA: Token | undefined, tokenB: Token | undefine
   }, [addressA, addressB, inputA, inputB, lastEdited, account, cacheScopeKey]);
 
   useEffect(() => {
-    if (!active || !ready || !account || !client || (!tokenA?.native && !tokenB?.native)) {
+    if (!active || !ready || !account || !client) {
       setNativeMax(undefined);
       return;
     }
@@ -232,9 +227,11 @@ export function useLiquidity(tokenA: Token | undefined, tokenB: Token | undefine
     const expectedRefund = nativeToken ? nativeDesired - nativeExpected : 0n;
     if (nativeToken) {
       const [balance, fees] = await Promise.all([client.getBalance({ address: account }), client.estimateFeesPerGas()]);
+      if (balance < nativeValue) throw new Error("Insufficient QMS balance.");
       const maximum = nativeMaxAmount(balance, poolState === "funded" ? nativeMaxGas.liquidity : nativeMaxGas.initialLiquidity,
         fees.maxFeePerGas ?? fees.gasPrice);
-      if (maximum === undefined || nativeValue > maximum) throw new Error("Reduce the QMS amount to leave enough for network fees.");
+      if (maximum === undefined) throw new Error("Unable to verify the QMS gas reserve.");
+      if (nativeValue > maximum) throw new Error("Insufficient QMS for gas.");
     }
 
     const approvals: Address[] = [];
@@ -332,6 +329,15 @@ export function useLiquidity(tokenA: Token | undefined, tokenB: Token | undefine
       client.readContract({ address: pairAddress, abi: pairAbi, functionName: "allowance", args: [account, routerAddress], blockNumber }),
     ]);
     if (supply <= 0n || liveLp <= 0n) throw new Error("No active LP position exists.");
+    const [nativeBalance, removalFees] = await Promise.all([
+      client.getBalance({ address: account }),
+      client.estimateFeesPerGas(),
+    ]);
+    const removalMaximum = nativeMaxAmount(nativeBalance, nativeMaxGas.liquidity,
+      removalFees.maxFeePerGas ?? removalFees.gasPrice);
+    if (removalMaximum === undefined || removalMaximum === 0n) {
+      throw new Error("Insufficient QMS for gas.");
+    }
     const liquidity = percentageLpAmount(liveLp, percent);
     const outputs = withdrawalOutputs(liquidity, actualA, actualB, supply);
     const sortedA = token0.toLowerCase() === addressA.toLowerCase();
@@ -421,7 +427,7 @@ export function useLiquidity(tokenA: Token | undefined, tokenB: Token | undefine
       if (quote.nativeToken) {
         const balance = await operation.boundary("preparing", () =>
           client!.getBalance({ address: quote.recipient }));
-        if (balance < quote.nativeValue) throw new Error("Insufficient native QMS balance.");
+        if (balance < quote.nativeValue) throw new Error("Insufficient balance.");
         const erc20Address = quote.nativeToken.toLowerCase() === quote.tokenA.toLowerCase()
           ? quote.tokenB : quote.tokenA;
         const erc20Amount = quote.nativeToken.toLowerCase() === quote.tokenA.toLowerCase()

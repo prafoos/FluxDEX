@@ -9,6 +9,8 @@ import {
   validateSwapQuote,
   type SwapQuote,
 } from "../../frontend/src/lib/swapQuote";
+import { acceptDecimalInput, validateDecimalInput } from "../../frontend/src/lib/tokenPolicy";
+import { amountEligibility } from "../../frontend/src/lib/amountEligibility";
 
 const account = getAddress(`0x${"1".repeat(40)}`);
 const router = getAddress(`0x${"2".repeat(40)}`);
@@ -124,5 +126,31 @@ describe("Step 3.2 executable swap quotes", function () {
     const amount = 10n ** 30n;
     assert.equal(minimumOutput(amount, 50), amount * 9950n / 10_000n);
     assert.equal(maxUint256 > amount, true);
+  });
+
+  it("rejects malformed, excess-precision and obsolete amount states", function () {
+    assert.equal(validateDecimalInput("0.....", 18).status, "invalid");
+    assert.equal(acceptDecimalInput("1.0", "0.....", 18), "1.0");
+    assert.equal(acceptDecimalInput("", "1e3", 18), "");
+    assert.equal(acceptDecimalInput("", "-1", 18), "");
+    assert.equal(acceptDecimalInput("1", "1.000000001", 8), "1");
+    assert.equal(validateDecimalInput("0.00000001", 18).status, "valid");
+    assert.equal(validateDecimalInput("0.00000001", 8).status, "valid");
+    assert.equal(validateDecimalInput("", 18).status, "empty");
+    assert.equal(validateDecimalInput("0.", 18).status, "intermediate");
+  });
+
+  it("uses exact balance and native gas eligibility", function () {
+    const erc20 = amountEligibility("10", 18, 9n * 10n ** 18n, "success");
+    assert.equal(erc20.insufficientBalance, true);
+    const affordable = amountEligibility("9", 18, 10n * 10n ** 18n, "success");
+    assert.equal(affordable.insufficientBalance, false);
+    const native = amountEligibility("0.01", 18, 10n ** 16n, "success", 5n ** 15n, true);
+    assert.equal(native.insufficientBalance, false);
+    assert.equal(native.insufficientNativeGas, true);
+    const tooHigh = amountEligibility("0.02", 18, 10n ** 16n, "success", 5n ** 15n, true);
+    assert.equal(tooHigh.insufficientBalance, true);
+    const unavailable = amountEligibility("1", 18, undefined, "loading");
+    assert.equal(unavailable.balanceUnavailable, true);
   });
 });

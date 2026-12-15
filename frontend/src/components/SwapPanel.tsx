@@ -16,6 +16,8 @@ import { poolAsset } from "@/lib/tokens";
 import { canPair, chooseCounterpart, deploymentTokens } from "@/lib/assetRegistry";
 import { findPool, fundedCounterparts, poolLabels, type PoolEntry } from "@/lib/poolDirectory";
 import { nativeQms, sameToken } from "@/lib/tokenPolicy";
+import { acceptDecimalInput } from "@/lib/tokenPolicy";
+import { amountEligibility, balanceStatus } from "@/lib/amountEligibility";
 import type { Token, ToastState } from "@/types";
 import type { SwapQuote } from "@/lib/swapQuote";
 
@@ -30,7 +32,7 @@ function AmountInput({ token, amount, balance, maxAmount, onChange, onChoose }: 
         if (spendable !== undefined && spendable > 0n) onChange(formatUnits(spendable, token?.decimals ?? 18));
       }}>MAX</button></span></div>
       <div className="amount-entry">
-        <input inputMode="decimal" value={amount} onChange={(event) => onChange(event.target.value.replace(/[^\d.]/g, ""))} placeholder="0.00" aria-label="Input amount" />
+        <input inputMode="decimal" value={amount} onChange={(event) => onChange(acceptDecimalInput(amount, event.target.value, token?.decimals ?? 18))} placeholder="0.00" aria-label="Input amount" />
         <button className="token-select" onClick={onChoose}>{token && <AssetIcon symbol={token.symbol} />}{token?.symbol ?? "Select token"}<ChevronDown size={16} /></button>
       </div>
     </div>
@@ -114,6 +116,33 @@ export function SwapPanel({ notify, active, visit, pools }: { notify: (toast: To
     }
   }
   const impactWarning = Boolean(output) && (swap.priceImpact ?? 0) > 3;
+  const amountValidation = amountEligibility(
+    amount,
+    from.decimals,
+    fromBalance.balance,
+    balanceStatus(fromBalance.status, fromBalance.balance, fromBalance.isLoading),
+    from.native ? swap.nativeMax : undefined,
+    from.native,
+  );
+  const insufficientBalance = amountValidation.insufficientBalance;
+  const insufficientNativeGas = amountValidation.insufficientNativeGas;
+  const zeroAmount = amountValidation.empty;
+  const invalidAmount = amountValidation.invalid;
+  const actionLabel = swap.isSwapping ? "Confirming transaction…" :
+    swap.isQuoting ? "Preparing quote…" :
+    swap.operationBusy ? "Transaction in progress" :
+    !ready ? "Swap unavailable" :
+    !pairReady ? "Select two assets" :
+    !isConnected ? "Connect wallet" :
+    zeroAmount ? "Enter amount" :
+    invalidAmount ? "Invalid amount" :
+    insufficientBalance ? "Insufficient balance" :
+    insufficientNativeGas ? "Insufficient QMS for gas" :
+    pool?.status !== "funded" ? (pool ? poolLabels[pool.status] : "Finding pool…") :
+    !output ? "No route found" : "Swap";
+  const actionDisabled = !pairReady || !canWrite || swap.isSwapping || swap.isQuoting ||
+    swap.operationBusy || zeroAmount || invalidAmount || insufficientBalance || insufficientNativeGas ||
+    amountValidation.balanceUnavailable || pool?.status !== "funded" || !isConnected || !output;
   return (
     <section className="trade-card swap-card" data-pool-block={pool?.blockNumber.toString()} data-pool-status={pool?.status}>
       <div className="panel-title"><span className="panel-icon"><ArrowLeftRight aria-hidden="true" /></span><div><h2>Swap</h2><p>Swap tokens on QMS</p></div><button className="icon-btn" aria-label="Swap settings" aria-expanded={showSettings} onClick={() => setShowSettings(!showSettings)}><Settings2 size={19} /></button></div>
@@ -137,8 +166,8 @@ export function SwapPanel({ notify, active, visit, pools }: { notify: (toast: To
         {output && swap.priceImpact !== undefined && <span className={impactWarning ? "warning-text" : ""}>Price impact {formatDisplayNumber(swap.priceImpact, 2)}%</span>}
       </div>}
       {impactWarning && <p className="inline-warning">High price impact — this trade may move the pool price significantly.</p>}
-      <button className="primary-btn" disabled={!pairReady || !canWrite || swap.isSwapping || swap.isQuoting || swap.operationBusy || !amount || !output} onClick={prepare}>
-        {swap.isSwapping ? <><span className="spinner" /> Confirming transaction…</> : swap.isQuoting ? <><span className="spinner" /> Preparing quote…</> : swap.operationBusy ? "Transaction in progress" : !ready ? "Swap unavailable" : !pairReady ? "Select two assets" : pool?.status !== "funded" ? (pool ? poolLabels[pool.status] : "Finding pool…") : !isConnected ? "Connect wallet to swap" : !amount ? "Enter an amount" : !output ? "No route found" : "Review swap"}
+      <button className="primary-btn" disabled={actionDisabled} onClick={prepare}>
+        {swap.isSwapping || swap.isQuoting ? <><span className="spinner" /> {actionLabel}</> : actionLabel}
       </button>
       <div className="fee-note"><ArrowDownUp size={13} /> 0.30% pool fee · Slippage {slippage}%</div>
       {active && reviewVisit.current === visit && review && to && pairReady && <GlassDialog label="Review swap" onClose={() => setReview(undefined)} footer={
