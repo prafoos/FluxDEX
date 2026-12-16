@@ -8,7 +8,7 @@ import { useDeployment } from "@/components/DeploymentProvider";
 import { FaucetPanel } from "@/components/FaucetPanel";
 import { LiquidityPanel } from "@/components/LiquidityPanel";
 import { SwapPanel } from "@/components/SwapPanel";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, errorToastMessage } from "@/lib/errors";
 import { useQuery } from "@tanstack/react-query";
 import { readFreshness } from "@/lib/readArchitecture";
 import { readCuratedPools } from "@/lib/poolDirectory";
@@ -72,11 +72,8 @@ export default function Home() {
   const [toast, setToast] = useState<ToastState>();
   const lastToast = useRef<{ key: string; at: number } | undefined>(undefined);
   function showToast(next: ToastState) {
-    const message = next.kind === "success" || next.kind === "info" ? next.message
-      : /user rejected|user denied|rejected in your wallet|transaction was rejected/i.test(next.message)
-        ? "Transaction cancelled"
-        : /rpc|network|connection|verification|unavailable|timed out/i.test(next.message)
-          ? "Connection unavailable" : "Transaction failed";
+    const message = next.kind === "success" || next.kind === "info"
+      ? next.message : errorToastMessage(next.message);
     const normalized = { ...next, message };
     const key = `${normalized.kind}:${normalized.message}:${normalized.hash ?? ""}`;
     const now = Date.now();

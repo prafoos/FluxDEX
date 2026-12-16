@@ -12,3 +12,14 @@ export function errorMessage(error: unknown): string {
   }
   return "The transaction could not be completed. Please check your wallet and network.";
 }
+
+export function errorToastMessage(message: string): string {
+  const detail = message.trim();
+  if (/user rejected|user denied|rejected in your wallet|transaction was rejected/i.test(detail)) {
+    return "Transaction cancelled";
+  }
+  if (/rpc|network|connection|verification|unavailable|timed out/i.test(detail)) {
+    return detail ? `Connection unavailable: ${detail}` : "Connection unavailable";
+  }
+  return detail || "Transaction failed";
+}

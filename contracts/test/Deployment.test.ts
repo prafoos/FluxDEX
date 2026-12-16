@@ -6,6 +6,7 @@ import {
   createDeploymentVerifier, createWriteGuard,
   type DeploymentConfig, type NetworkIdentity, type WriteScope, type WriteTarget,
 } from "../../frontend/src/lib/deployment";
+import { errorToastMessage } from "../../frontend/src/lib/errors";
 
 type Rpc = { method: string; params?: readonly unknown[] };
 
@@ -287,6 +288,47 @@ describe("FluxDEX deployment write safety", function () {
     } finally {
       Date.now = now;
     }
+  });
+
+  it("authorizes a two-hop swap against its hop pairs instead of the direct endpoint pair", async function () {
+    const wrapper = await ethers.getContractAt("WQMS", local.addresses.WQMS);
+    const factory = await ethers.getContractAt("DEXFactory", local.addresses.DEXFactory);
+    const head = await ethers.provider.getBlock("latest");
+    assert.ok(head);
+    const deadline = BigInt(head.timestamp + 600);
+    await local.router.getFunction("addLiquidityQMS")(
+      local.tokens[0], local.unit, 1n, 1n, local.signer.address, deadline, { value: local.unit },
+    );
+    await local.router.getFunction("addLiquidityQMS")(
+      local.tokens[1], local.unit, 1n, 1n, local.signer.address, deadline, { value: local.unit },
+    );
+    const wrapperAddress = getAddress(await wrapper.getAddress());
+    const firstPair = getAddress(await factory.getFunction("getPair")(local.tokens[0], wrapperAddress));
+    const secondPair = getAddress(await factory.getFunction("getPair")(wrapperAddress, local.tokens[1]));
+    const route = [local.tokens[0], wrapperAddress, local.tokens[1]] as const;
+    const scope: WriteScope = {
+      mode: "swap",
+      tokens: local.tokens,
+      pair: secondPair,
+      pairs: [firstPair, secondPair],
+      route,
+    };
+    const multiHopSwap: WriteTarget = {
+      ...local.actions.swap,
+      args: [local.unit, 1n, route, local.signer.address, deadline],
+    };
+    const { verifier, client } = setup();
+    assert.equal((await verifier.check()).status, "ready");
+    const writer = spy();
+    const wrongPairsScope: WriteScope = { ...scope, pairs: [firstPair, local.pairAddress] };
+    const wrongPairsSend = createWriteGuard(verifier, client, async () => {})(null, wrongPairsScope);
+    await assert.rejects(wrongPairsSend(multiHopSwap, writer.write), /transaction target could not be verified/);
+    assert.equal(errorToastMessage("The transaction target could not be verified."), "The transaction target could not be verified.");
+
+    const send = createWriteGuard(verifier, client, async () => {})(null, scope);
+    await send(local.actions.approval, writer.write);
+    await send(multiHopSwap, writer.write);
+    assert.equal(writer.count(), 2);
   });
 
   for (const action of ["approval", "lpApproval", "swap", "add", "remove", "faucet"] as const) {

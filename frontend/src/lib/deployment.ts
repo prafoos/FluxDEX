@@ -346,28 +346,58 @@ async function verifyTrade(client: PublicClient, deployment: Ready, scope: Trade
   const { DEXFactory, DEXRouter } = deployment.contracts;
   const blockNumber = deployment.blockNumber;
   const factoryRead = { address: DEXFactory, abi: identityAbi, functionName: "getPair", blockNumber } as const;
+  const multiHopSwap = mode === "swap" && scope.route?.length === 3;
   const [pair, reversed, codeA, codeB] = await Promise.all([
-    client.readContract({ ...factoryRead, args: [a, b] }),
-    client.readContract({ ...factoryRead, args: [b, a] }),
+    multiHopSwap ? Promise.resolve(zeroAddress) : client.readContract({ ...factoryRead, args: [a, b] }),
+    multiHopSwap ? Promise.resolve(zeroAddress) : client.readContract({ ...factoryRead, args: [b, a] }),
     runtimeCode(client, a, blockNumber),
     runtimeCode(client, b, blockNumber),
   ]);
-  if (!validCode(codeA) || !validCode(codeB) || !sameAddress(pair, reversed)) throw targetError();
-  if (sameAddress(pair, zeroAddress)) {
-    if (mode !== "add" || scope.pair) throw targetError();
+  if (!validCode(codeA) || !validCode(codeB)) throw targetError();
+  if (multiHopSwap) {
+    const route = scope.route!;
+    if (!scope.pair || !scope.pairs || scope.pairs.length !== 2 ||
+        !sameAddress(scope.pair, scope.pairs[1]) ||
+        !sameAddress(route[0], a) || !sameAddress(route[2], b) ||
+        new Set(route.map((address) => address.toLowerCase())).size !== route.length) throw targetError();
+    for (let index = 0; index < 2; index++) {
+      const [hopPair, reversePair] = await Promise.all([
+        client.readContract({ ...factoryRead, args: [route[index], route[index + 1]] }),
+        client.readContract({ ...factoryRead, args: [route[index + 1], route[index]] }),
+      ]);
+      if (!validAddress(hopPair) || sameAddress(hopPair, zeroAddress) ||
+          !sameAddress(hopPair, reversePair) ||
+          !sameAddress(hopPair, scope.pairs[index]) ||
+          deployment.retiredAddresses.includes(hopPair.toLowerCase())) throw targetError();
+      const read = { address: hopPair, abi: identityAbi, blockNumber };
+      const [code, factory, token0, token1] = await Promise.all([
+        runtimeCode(client, hopPair, blockNumber),
+        client.readContract({ ...read, functionName: "factory" }),
+        client.readContract({ ...read, functionName: "token0" }),
+        client.readContract({ ...read, functionName: "token1" }),
+      ]);
+      const ordered = [route[index].toLowerCase(), route[index + 1].toLowerCase()].sort();
+      if (!validCode(code) || !sameAddress(factory, DEXFactory) ||
+          token0.toLowerCase() !== ordered[0] || token1.toLowerCase() !== ordered[1]) throw targetError();
+    }
   } else {
-    if (!validAddress(pair) || deployment.retiredAddresses.includes(pair.toLowerCase()) ||
-        (scope.pair && !sameAddress(pair, scope.pair))) throw targetError();
-    const read = { address: pair, abi: identityAbi, blockNumber };
-    const [code, factory, token0, token1] = await Promise.all([
-      runtimeCode(client, pair, blockNumber),
-      client.readContract({ ...read, functionName: "factory" }),
-      client.readContract({ ...read, functionName: "token0" }),
-      client.readContract({ ...read, functionName: "token1" }),
-    ]);
-    const ordered = [a.toLowerCase(), b.toLowerCase()].sort();
-    if (!validCode(code) || !sameAddress(factory, DEXFactory) ||
-        token0.toLowerCase() !== ordered[0] || token1.toLowerCase() !== ordered[1]) throw targetError();
+    if (!sameAddress(pair, reversed)) throw targetError();
+    if (sameAddress(pair, zeroAddress)) {
+      if (mode !== "add" || scope.pair) throw targetError();
+    } else {
+      if (!validAddress(pair) || deployment.retiredAddresses.includes(pair.toLowerCase()) ||
+          (scope.pair && !sameAddress(pair, scope.pair))) throw targetError();
+      const read = { address: pair, abi: identityAbi, blockNumber };
+      const [code, factory, token0, token1] = await Promise.all([
+        runtimeCode(client, pair, blockNumber),
+        client.readContract({ ...read, functionName: "factory" }),
+        client.readContract({ ...read, functionName: "token0" }),
+        client.readContract({ ...read, functionName: "token1" }),
+      ]);
+      const ordered = [a.toLowerCase(), b.toLowerCase()].sort();
+      if (!validCode(code) || !sameAddress(factory, DEXFactory) ||
+          token0.toLowerCase() !== ordered[0] || token1.toLowerCase() !== ordered[1]) throw targetError();
+    }
   }
   if (request.functionName === "approve") {
     const spender = request.args?.[0];
