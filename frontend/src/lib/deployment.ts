@@ -321,6 +321,8 @@ export type TradeTarget = {
   tokens: readonly [Address, Address];
   mode: "swap" | "add" | "remove";
   pair?: Address;
+  pairs?: readonly Address[];
+  route?: readonly Address[];
 };
 export type WriteTarget = { address: Address; functionName: string; args?: readonly unknown[] };
 export type WriteScope = TradeTarget | { mode: "faucet"; token: Address };
@@ -391,6 +393,39 @@ async function verifyTrade(client: PublicClient, deployment: Ready, scope: Trade
     else throw targetError();
   } else {
     actual = args.slice(0, 2);
+  }
+  if (mode === "swap" && actual.length >= 2 &&
+      typeof actual[0] === "string" && typeof actual[actual.length - 1] === "string") {
+    if (!sameAddress(actual[0] as string, a) ||
+        !sameAddress(String(actual[actual.length - 1]) as Address, b)) throw targetError();
+    if (actual.length > 3) throw targetError();
+    if (scope.route && (scope.route.length !== actual.length ||
+        scope.route.some((address, index) => typeof actual[index] !== "string" ||
+          !sameAddress(address, String(actual[index]) as Address)))) throw targetError();
+    if (actual.length === 3) {
+      const route = actual as readonly Address[];
+      if (!scope.pairs || scope.pairs.length !== 2) throw targetError();
+      for (let index = 0; index < 2; index++) {
+        const pair = await client.readContract({
+          ...factoryRead, args: [route[index], route[index + 1]],
+        });
+        if (!validAddress(pair) || !sameAddress(pair, scope.pairs[index])) throw targetError();
+        const reversed = await client.readContract({
+          ...factoryRead, args: [route[index + 1], route[index]],
+        });
+        if (!sameAddress(pair, reversed)) throw targetError();
+        const [code, factory, token0, token1] = await Promise.all([
+          runtimeCode(client, pair, blockNumber),
+          client.readContract({ address: pair, abi: identityAbi, functionName: "factory", blockNumber }),
+          client.readContract({ address: pair, abi: identityAbi, functionName: "token0", blockNumber }),
+          client.readContract({ address: pair, abi: identityAbi, functionName: "token1", blockNumber }),
+        ]);
+        const ordered = [route[index].toLowerCase(), route[index + 1].toLowerCase()].sort();
+        if (!validCode(code) || !sameAddress(factory, DEXFactory) ||
+            token0.toLowerCase() !== ordered[0] || token1.toLowerCase() !== ordered[1]) throw targetError();
+      }
+      return;
+    }
   }
   if (actual.length !== 2 || typeof actual[0] !== "string" || typeof actual[1] !== "string" ||
       !sameAddress(actual[0], a) || !sameAddress(actual[1], b)) throw targetError();

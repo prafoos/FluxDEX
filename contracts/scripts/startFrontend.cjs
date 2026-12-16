@@ -1,4 +1,5 @@
 const { execFile, fork } = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const net = require("node:net");
 const os = require("node:os");
@@ -10,13 +11,89 @@ const { promisify, stripVTControlCharacters } = require("node:util");
 const { frontendOrigin, localRpcUrl, startupTimeoutMs, probeFrontend, waitForFrontend, watchChild } = require("./frontendReadiness.cjs");
 
 const exec = promisify(execFile);
-const { hostname, port } = new URL(frontendOrigin);
 const frontend = path.resolve(__dirname, "../../frontend");
 const nextBin = require.resolve("next/dist/bin/next");
 const minimumMemory = 2 * 1024 ** 3;
 const mib = (bytes) => Math.round(bytes / 1024 ** 2);
+const localBuildProfile = "qms-testnet-19480-smart-routing-production-v1";
+const localBuildMarker = "fluxdex-local-qms-build.json";
+const requiredProductionBuildFiles = [
+  "BUILD_ID",
+  "routes-manifest.json",
+  "required-server-files.json",
+  path.join("server", "app-paths-manifest.json"),
+];
 
-function portListening() {
+function productionBuildFingerprint() {
+  const hash = crypto.createHash("sha256");
+  hash.update(localBuildProfile);
+  const ignoredDirectories = new Set([".next", ".git", "node_modules", ".turbo", ".vercel", "coverage"]);
+
+  function addDirectory(directory, relativeDirectory) {
+    const entries = fs.readdirSync(directory, { withFileTypes: true })
+      .sort((left, right) => left.name.localeCompare(right.name));
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || entry.name === "tsconfig.tsbuildinfo") continue;
+      const file = path.join(directory, entry.name);
+      const relativePath = path.join(relativeDirectory, entry.name).replace(/\\/g, "/");
+      if (entry.isDirectory()) {
+        if (!ignoredDirectories.has(entry.name)) addDirectory(file, relativePath);
+      } else if (entry.isFile()) {
+        hash.update(relativePath);
+        hash.update("\0");
+        hash.update(fs.readFileSync(file));
+        hash.update("\0");
+      }
+    }
+  }
+
+  addDirectory(frontend, ".");
+  for (const name of ["package.json", "package-lock.json"]) {
+    const file = path.resolve(frontend, "..", name);
+    if (fs.existsSync(file)) {
+      hash.update(`../${name}\0`);
+      hash.update(fs.readFileSync(file));
+      hash.update("\0");
+    }
+  }
+  return hash.digest("hex");
+}
+
+function hasReusableProductionBuild(fingerprint) {
+  const output = path.join(frontend, ".next");
+  if (!requiredProductionBuildFiles.every((name) => fs.existsSync(path.join(output, name)))) return false;
+  try {
+    const buildId = fs.readFileSync(path.join(output, "BUILD_ID"), "utf8").trim();
+    const marker = JSON.parse(fs.readFileSync(path.join(output, localBuildMarker), "utf8"));
+    return marker.schemaVersion === 1 &&
+      marker.profile === localBuildProfile &&
+      marker.chainId === 19480 &&
+      marker.smartRouting === true &&
+      marker.buildId === buildId &&
+      marker.fingerprint === fingerprint;
+  } catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return false;
+    throw error;
+  }
+}
+
+function recordProductionBuild(fingerprint) {
+  const output = path.join(frontend, ".next");
+  const buildId = fs.readFileSync(path.join(output, "BUILD_ID"), "utf8").trim();
+  if (!buildId || !requiredProductionBuildFiles.every((name) => fs.existsSync(path.join(output, name)))) {
+    throw new Error("Next.js did not produce the required QMS production build files.");
+  }
+  fs.writeFileSync(path.join(output, localBuildMarker), JSON.stringify({
+    schemaVersion: 1,
+    profile: localBuildProfile,
+    chainId: 19480,
+    smartRouting: true,
+    buildId,
+    fingerprint,
+  }));
+}
+
+function portListening(hostname, port) {
   return new Promise((resolve) => {
     const socket = net.connect({ host: hostname, port: Number(port) });
     function finish(value) {
@@ -58,11 +135,13 @@ async function stopChild(child, closed, log) {
 function nextEnvironment(operatorMode, qualificationDigest, liveMode) {
   const env = {
     ...process.env,
-    NODE_ENV: "development",
+    NODE_ENV: liveMode ? "production" : "development",
     NEXT_PUBLIC_FLUXDEX_LOCAL_WALLET_TEST: operatorMode || qualificationDigest || liveMode ? "0" : "1",
     NEXT_TELEMETRY_DISABLED: "1",
     FORCE_COLOR: "0",
     FLUXDEX_BROWSER_OPERATOR: operatorMode ? "1" : "0",
+    NEXT_PUBLIC_FLUXDEX_SMART_ROUTING: liveMode ? "1" : "0",
+    FLUXDEX_LOCAL_QMS_SMART_ROUTING: liveMode ? "1" : "0",
   };
   delete env.FLUXDEX_QMS_QUALIFICATION_RECORD;
   delete env.FLUXDEX_QMS_QUALIFICATION_DIGEST;
@@ -100,8 +179,8 @@ function nextEnvironment(operatorMode, qualificationDigest, liveMode) {
   return env;
 }
 
-async function probeOperator() {
-  const response = await fetch(`${frontendOrigin}/operator`, {
+async function probeOperator(origin) {
+  const response = await fetch(`${origin}/operator`, {
     redirect: "manual",
     signal: AbortSignal.timeout(120_000),
   });
@@ -110,6 +189,80 @@ async function probeOperator() {
     throw new Error(`The explicitly enabled operator route did not become ready (HTTP ${response.status}).`);
   }
   return Buffer.byteLength(body);
+}
+
+async function runProductionBuild(env, log, signal) {
+  const child = fork(__filename, ["--next-child", "build"], {
+    cwd: frontend, env, silent: true, detached: process.platform !== "win32", execArgv: [],
+  });
+  const closed = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code, processSignal) => resolve({ code, processSignal }));
+  });
+  let rejectAbort;
+  const aborted = new Promise((_, reject) => { rejectAbort = reject; });
+  let abortReason;
+  const abort = (reason) => {
+    if (abortReason) return;
+    abortReason = reason;
+    rejectAbort(reason);
+  };
+  const onAbort = () => abort(signal.reason instanceof Error ? signal.reason : new Error("Production build interrupted."));
+  if (signal.aborted) onAbort();
+  else signal.addEventListener("abort", onAbort, { once: true });
+
+  let lastProgress = performance.now();
+  for (const [name, stream] of [["stdout", child.stdout], ["stderr", child.stderr]]) {
+    readline.createInterface({ input: stream, crlfDelay: Infinity }).on("line", (line) => {
+      lastProgress = performance.now();
+      log(`Next.js build ${name} | ${stripVTControlCharacters(line)}`);
+    });
+  }
+
+  let samplePending;
+  let previousTree = 0;
+  let growthSamples = 0;
+  const sampleMemory = () => {
+    if (os.freemem() < minimumMemory) {
+      abort(new Error("Available physical memory fell below 2 GiB during production build."));
+    }
+  };
+  const sampleTree = () => {
+    if (samplePending || !child.pid || process.platform !== "win32") return;
+    samplePending = readWindowsTree(child.pid).then((tree) => {
+      if (!tree.length) return;
+      const root = Number(tree[0].WorkingSetSize);
+      const workers = tree.slice(1).reduce((sum, item) => sum + Number(item.WorkingSetSize), 0);
+      const total = root + workers;
+      growthSamples = total > previousTree + 128 * 1024 ** 2 ? growthSamples + 1 : 0;
+      previousTree = total;
+      log(`Build memory: available ${mib(os.freemem())} MiB, Next CLI ${mib(root)} MiB, workers ${mib(workers)} MiB.`);
+      if (growthSamples >= 3 && performance.now() - lastProgress > 90_000) {
+        abort(new Error("Next.js build memory kept growing without recent progress."));
+      }
+    }).catch((error) => log(`Build process memory sample unavailable: ${error.message}`))
+      .finally(() => { samplePending = undefined; });
+  };
+  const memoryTimer = setInterval(sampleMemory, 2_000);
+  const treeTimer = setInterval(sampleTree, 10_000);
+  const deadlineTimer = setTimeout(() => abort(new Error("300-second production build deadline exceeded.")), startupTimeoutMs);
+  sampleMemory();
+  sampleTree();
+
+  try {
+    const result = await Promise.race([closed, aborted]);
+    if (result.code !== 0) throw new Error(`Next.js production build failed (code ${result.code}, signal ${result.processSignal ?? "none"}).`);
+  } catch (error) {
+    await stopChild(child, closed, log);
+    throw error;
+  } finally {
+    clearInterval(memoryTimer);
+    clearInterval(treeTimer);
+    clearTimeout(deadlineTimer);
+    signal.removeEventListener("abort", onAbort);
+    await samplePending;
+  }
+  log("QMS Testnet 2 production build completed.");
 }
 
 async function main() {
@@ -125,12 +278,18 @@ async function main() {
     throw new Error("Usage: node contracts/scripts/startFrontend.cjs [--check] [--operator | --qualify=0xDIGEST | --live]");
   }
   const operatorMode = args.includes("--operator");
+  const serverOrigin = liveMode ? "http://localhost:3000" : frontendOrigin;
+  const { hostname, port } = new URL(serverOrigin);
+  const isPortListening = () => portListening(hostname, Number(port));
   if (liveMode) {
+    if (process.env.VERCEL || process.env.VERCEL_ENV) {
+      throw new Error("Local QMS Smart Routing builds cannot run in a Vercel environment.");
+    }
     const registry = JSON.parse(fs.readFileSync(path.join(frontend, "src/constants/deployment-registry.json"), "utf8"));
     if (!registry.active?.some((entry) => entry.chainId === 19480)) throw new Error("Explicit activation is required before starting live QMS mode.");
   }
   if (os.freemem() < minimumMemory) throw new Error("Need at least 2 GiB available physical memory to start Next.js.");
-  if (await portListening()) throw new Error(`${frontendOrigin} is already listening. No server was started.`);
+  if (await isPortListening()) throw new Error(`${serverOrigin} is already listening. No server was started.`);
   const env = nextEnvironment(operatorMode, qualificationDigest, liveMode);
   const logPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "fluxdex-startup-")), "next.log");
   const started = performance.now();
@@ -155,8 +314,25 @@ async function main() {
   }
 
   log(`Log: ${logPath}`);
-  log(`Loopback frontend ${frontendOrigin}; ${operatorMode || qualificationDigest || liveMode ? "QMS Testnet 2 RPC https://rpc.testnet.qms.finance" : `isolated wallet RPC ${localRpcUrl}`}; physical memory available ${mib(os.freemem())} MiB.`);
-  const child = fork(__filename, ["--next-child", "dev", "-H", hostname, "-p", port], {
+  log(`Loopback frontend ${serverOrigin}; ${operatorMode || qualificationDigest || liveMode ? "QMS Testnet 2 RPC https://rpc.testnet.qms.finance" : `isolated wallet RPC ${localRpcUrl}`}; physical memory available ${mib(os.freemem())} MiB.`);
+  if (liveMode) {
+    const fingerprint = productionBuildFingerprint();
+    if (hasReusableProductionBuild(fingerprint)) {
+      log("Reusing the valid local QMS Smart Routing production build.");
+    } else {
+      log("The local QMS production build is missing or stale; compiling it once.");
+      await runProductionBuild(env, log, signal);
+      if (productionBuildFingerprint() !== fingerprint) {
+        throw new Error("Frontend build inputs changed during production compilation; refusing to start a stale build.");
+      }
+      recordProductionBuild(fingerprint);
+    }
+    if (os.freemem() < minimumMemory) {
+      throw new Error("Need at least 2 GiB available physical memory to start Next.js after the build.");
+    }
+  }
+  const nextCommand = liveMode ? "start" : "dev";
+  const child = fork(__filename, ["--next-child", nextCommand, "-H", hostname, "-p", String(port)], {
     cwd: frontend, env, silent: true, detached: process.platform !== "win32", execArgv: [],
   });
   child.once("spawn", () => stage("A", `Next.js process spawned (PID ${child.pid}).`));
@@ -215,25 +391,25 @@ async function main() {
     let listening = false;
     while (!listening || !ready) {
       signal.throwIfAborted();
-      if (!listening && await portListening()) {
+      if (!listening && await isPortListening()) {
         listening = true;
         stage("B", `TCP port ${port} is listening.`);
       }
       if (!listening || !ready) await delay(750, undefined, { signal });
     }
     await waitForFrontend({
-      deadline, signal,
+      deadline, signal, origin: serverOrigin,
       onResponse: ({ status, bytes, durationMs }) => stage("D", `HTTP ${status}, ${bytes} body bytes, request ${durationMs} ms.`),
     });
     stage("E", operatorMode || qualificationDigest || liveMode
       ? "FluxDEX application shell matched in QMS Testnet 2 mode."
       : "FluxDEX application shell matched. Stage F requires separate local deployment and browser verification.");
     if (operatorMode) {
-      const bytes = await probeOperator();
+      const bytes = await probeOperator(serverOrigin);
       stage("F", `Loopback-only browser deployment operator returned HTTP 200 (${bytes} body bytes).`);
     }
     clearTimeout(startupTimer);
-    const warm = await probeFrontend({ timeoutMs: 15_000, signal });
+    const warm = await probeFrontend({ origin: serverOrigin, timeoutMs: 15_000, signal });
     startupComplete = true;
     log(`Warm request: HTTP ${warm.status}, ${warm.bytes} body bytes, ${warm.durationMs} ms.`);
     if (!args.includes("--check")) {
@@ -260,7 +436,7 @@ async function main() {
     await samplePending;
     sampleMemory();
     log(`Minimum available memory: ${mib(minAvailable)} MiB. Peak observed working sets: Next CLI ${mib(peakRoot)} MiB, workers ${mib(peakWorkers)} MiB, combined ${mib(peakTree)} MiB.`);
-    const listening = await portListening();
+    const listening = await isPortListening();
     log(`Cleanup: port ${port} ${listening ? "still listening" : "released"}. Log retained at ${logPath}.`);
     if (listening) throw new Error("Frontend port did not close after shutdown.");
   }

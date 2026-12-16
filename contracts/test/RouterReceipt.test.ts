@@ -42,15 +42,34 @@ async function fixture() {
     return { receipt, transaction, intent: { pair, account, recipient: account, router: target, wrapper: wqms, data, value } };
   }
 
-  async function swap(kind: "native-out" | "native-in" | "erc20" | "wrapped-out") {
-    const path = kind === "native-in" ? [wqms, a] : [a, kind === "erc20" ? b : wqms];
-    const min = (await router.getAmountsOut(unit, path))[1];
+  async function swap(kind: "native-out" | "native-in" | "erc20" | "wrapped-out" | "native-in-multi") {
+    const path = kind === "native-in" ? [wqms, a]
+      : kind === "native-in-multi" ? [wqms, a, b]
+      : [a, kind === "erc20" ? b : wqms];
+    const amounts = await router.getAmountsOut(unit, path);
+    const min = amounts[amounts.length - 1];
     const nativeIn = kind === "native-in";
-    const name = nativeIn ? "swapExactQMSForTokens" : kind === "native-out" ? "swapExactTokensForQMS" : "swapExactTokensForTokens";
-    const args = nativeIn ? [min, path, account, deadline] : [unit, min, path, account, deadline];
-    const value = nativeIn ? unit : 0n;
+    const name = nativeIn || kind === "native-in-multi"
+      ? "swapExactQMSForTokens"
+      : kind === "native-out" ? "swapExactTokensForQMS" : "swapExactTokensForTokens";
+    const args = nativeIn || kind === "native-in-multi"
+      ? [min, path, account, deadline]
+      : [unit, min, path, account, deadline];
+    const value = nativeIn || kind === "native-in-multi" ? unit : 0n;
     const tx = await router.getFunction(name)(...args, { value });
-    return evidence(await factory.getPair(...path), tx.hash, name, args, value);
+    const pairs = kind === "native-in-multi"
+      ? [await factory.getPair(wqms, a), await factory.getPair(a, b)]
+      : [await factory.getPair(...path)];
+    const result = await evidence(pairs[0], tx.hash, name, args, value);
+    return {
+      ...result,
+      intent: {
+        ...result.intent,
+        route: path,
+        pairs,
+        intermediateOutputs: kind === "native-in-multi" ? [amounts[1]] : [],
+      },
+    };
   }
 
   async function remove(native: boolean, full: boolean) {
@@ -70,6 +89,36 @@ async function fixture() {
 }
 
 describe("Reviewed router receipt settlement", function () {
+  it("accepts a mined two-hop native-in route with ordered pair recipients", async function () {
+    const { swap } = await loadFixture(fixture);
+    const { receipt, intent, transaction } = await swap("native-in-multi");
+    assertSubmittedIntent(transaction, { ...intent, to: intent.router });
+    assertRouterSettlement(receipt, intent);
+  });
+
+  it("rejects wrong, missing or duplicate intermediate pair evidence for a multi-hop route", async function () {
+    const { swap, other } = await loadFixture(fixture);
+    const { receipt, intent } = await swap("native-in-multi");
+    const pairLogs = receipt.logs.filter((log) => log.topics[0] === swapTopic);
+    assert.equal(pairLogs.length, 2);
+    assert.throws(() => assertRouterSettlement({ ...receipt, logs: receipt.logs.filter((log) => log !== pairLogs[0]) }, intent),
+      /reviewed router settlement/);
+    assert.throws(() => assertRouterSettlement({ ...receipt, logs: [...receipt.logs, pairLogs[0]] }, intent),
+      /reviewed router settlement/);
+    const wrongRecipient = {
+      ...pairLogs[0],
+      topics: [
+        swapTopic,
+        pairLogs[0].topics[1]!,
+        ethers.zeroPadValue(other, 32),
+      ] as [Hash, Hash, Hash],
+    };
+    assert.throws(() => assertRouterSettlement({
+      ...receipt,
+      logs: receipt.logs.map((log) => log === pairLogs[0] ? wrongRecipient : log),
+    }, intent), /reviewed router settlement/);
+  });
+
   for (const kind of ["native-out", "native-in", "erc20", "wrapped-out"] as const) {
     it(`accepts a mined ${kind} swap with the authorized recipient and slippage minimum`, async function () {
       const { swap } = await loadFixture(fixture);

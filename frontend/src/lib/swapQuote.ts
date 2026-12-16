@@ -8,6 +8,8 @@ export type SwapQuote = Readonly<{
   router: Address;
   factory: Address;
   pair: Address;
+  pairs: readonly Address[];
+  intermediateOutputs: readonly bigint[];
   inputToken: Address;
   outputToken: Address;
   inputIsNative: boolean;
@@ -27,8 +29,21 @@ export type SwapQuote = Readonly<{
   deadline: bigint;
   approvalRequired: boolean;
   approvalTarget: Address;
+  reserveSnapshots: readonly SwapReserveSnapshot[];
+  feeAdjustedIdealOutput: bigint;
+  unfeeAdjustedIdealOutput: bigint;
+  curveImpactBps: number;
+  totalDeteriorationBps: number;
   priceImpactBps: number;
   protocolFeeBps: 30;
+}>;
+
+export type SwapReserveSnapshot = Readonly<{
+  pair: Address;
+  tokenIn: Address;
+  tokenOut: Address;
+  reserveIn: bigint;
+  reserveOut: bigint;
 }>;
 
 export function parseSlippageBps(value: string | number): number {
@@ -62,13 +77,104 @@ export function quoteOutputAmount(amountIn: bigint, reserveIn: bigint, reserveOu
   return amountInWithFee * reserveOut / (reserveIn * 1000n + amountInWithFee);
 }
 
+export function feeAdjustedIdealOutput(amountIn: bigint, reserveIn: bigint, reserveOut: bigint): bigint {
+  if (amountIn <= 0n || reserveIn <= 0n || reserveOut <= 0n) return 0n;
+  return amountIn * 997n * reserveOut / (reserveIn * 1000n);
+}
+
+export function unfeeAdjustedIdealOutput(amountIn: bigint, reserveIn: bigint, reserveOut: bigint): bigint {
+  if (amountIn <= 0n || reserveIn <= 0n || reserveOut <= 0n) return 0n;
+  return amountIn * reserveOut / reserveIn;
+}
+
+export function deteriorationBps(idealOutput: bigint, actualOutput: bigint): number {
+  if (idealOutput <= 0n || actualOutput < 0n) return 0;
+  if (actualOutput >= idealOutput) return 0;
+  const difference = idealOutput - actualOutput;
+  if (difference >= idealOutput) return 10_000;
+  return Number(difference * 10_000n / idealOutput);
+}
+
+export function calculateRoutePriceImpact(
+  amountIn: bigint,
+  reserveSnapshots: readonly SwapReserveSnapshot[],
+): {
+  feeAdjustedIdealOutput: bigint;
+  unfeeAdjustedIdealOutput: bigint;
+  curveImpactBps: number;
+  totalDeteriorationBps: number;
+} | undefined {
+  if (amountIn <= 0n || reserveSnapshots.length === 0) return undefined;
+  let actualOutput = amountIn;
+  let feeIdealOutput = amountIn;
+  let unfeeIdealOutput = amountIn;
+  for (const snapshot of reserveSnapshots) {
+    if (snapshot.reserveIn <= 0n || snapshot.reserveOut <= 0n) return undefined;
+    actualOutput = quoteOutputAmount(actualOutput, snapshot.reserveIn, snapshot.reserveOut);
+    feeIdealOutput = feeAdjustedIdealOutput(feeIdealOutput, snapshot.reserveIn, snapshot.reserveOut);
+    unfeeIdealOutput = unfeeAdjustedIdealOutput(unfeeIdealOutput, snapshot.reserveIn, snapshot.reserveOut);
+  }
+  if (actualOutput <= 0n || feeIdealOutput <= 0n || unfeeIdealOutput <= 0n) return undefined;
+  return {
+    feeAdjustedIdealOutput: feeIdealOutput,
+    unfeeAdjustedIdealOutput: unfeeIdealOutput,
+    curveImpactBps: deteriorationBps(feeIdealOutput, actualOutput),
+    totalDeteriorationBps: deteriorationBps(unfeeIdealOutput, actualOutput),
+  };
+}
+
 export function priceImpactBps(amountIn: bigint, reserveIn: bigint, reserveOut: bigint, amountOut: bigint): number {
-  if (amountIn <= 0n || reserveIn <= 0n || reserveOut <= 0n || amountOut <= 0n) return 0;
-  const spotOut = amountIn * reserveOut / reserveIn;
-  if (spotOut <= 0n) return 0;
-  const difference = spotOut > amountOut ? spotOut - amountOut : 0n;
-  if (difference > maxUint256) return 10_000;
-  return Number(difference * 10_000n / spotOut);
+  const ideal = unfeeAdjustedIdealOutput(amountIn, reserveIn, reserveOut);
+  return deteriorationBps(ideal, amountOut);
+}
+
+export type PriceImpactLevel = "normal" | "elevated" | "high" | "severe";
+
+export function priceImpactLevel(curveImpactBps: number): PriceImpactLevel {
+  if (!Number.isInteger(curveImpactBps) || curveImpactBps < 0) return "normal";
+  if (curveImpactBps >= 5_000) return "severe";
+  if (curveImpactBps >= 500) return "high";
+  if (curveImpactBps >= 300) return "elevated";
+  return "normal";
+}
+
+export function requiresImpactAcknowledgement(curveImpactBps: number): boolean {
+  return Number.isInteger(curveImpactBps) && curveImpactBps >= 1_000;
+}
+
+export function quoteAcknowledgementIdentity(quote: SwapQuote): string {
+  return canonicalQuoteIdentity({
+    account: quote.recipient,
+    chainId: quote.chainId,
+    deploymentIdentity: quote.deploymentIdentity,
+    inputToken: quote.inputToken,
+    outputToken: quote.outputToken,
+    amountIn: quote.amountIn.toString(),
+    route: quote.route,
+    pairs: quote.pairs,
+    intermediateOutputs: quote.intermediateOutputs.map((output) => output.toString()),
+    amountOutExpected: quote.amountOutExpected.toString(),
+    amountOutMinimum: quote.amountOutMinimum.toString(),
+    reserveSnapshots: quote.reserveSnapshots.map((snapshot) => ({
+      pair: snapshot.pair,
+      tokenIn: snapshot.tokenIn,
+      tokenOut: snapshot.tokenOut,
+      reserveIn: snapshot.reserveIn.toString(),
+      reserveOut: snapshot.reserveOut.toString(),
+    })),
+    curveImpactBps: quote.curveImpactBps,
+    totalDeteriorationBps: quote.totalDeteriorationBps,
+    expiresAt: quote.expiresAt,
+  });
+}
+
+function canonicalQuoteIdentity(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalQuoteIdentity).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+      .map(([key, item]) => `${JSON.stringify(key)}:${canonicalQuoteIdentity(item)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
 }
 
 export function validateSwapQuote(
@@ -93,6 +199,10 @@ export function validateSwapQuote(
   if (quote.route.length < 2 || quote.route[0]?.toLowerCase() !== quote.inputToken.toLowerCase() ||
       quote.route[quote.route.length - 1]?.toLowerCase() !== quote.outputToken.toLowerCase()) {
     throw new Error("The quote route is invalid.");
+  }
+  if (quote.pairs.length !== quote.route.length - 1 ||
+      quote.intermediateOutputs.length !== quote.route.length - 2) {
+    throw new Error("The quote route does not match its pair and intermediate-hop evidence.");
   }
   if (quote.nativeValue > 0n && quote.nativeValue !== quote.amountIn) {
     throw new Error("Native transaction value does not match the quote input.");

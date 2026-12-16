@@ -29,6 +29,10 @@ export const localReleaseInvalid = Boolean(serialized && !localRelease);
 export const walletNetwork = localWalletAcceptance
   ? { chainId: 31337, genesisHash: localRelease?.network.genesisHash }
   : qmsIdentity;
+const localQmsProductionRouting = process.env.NODE_ENV === "production" &&
+  process.env.NEXT_PUBLIC_FLUXDEX_LOCAL_QMS_SMART_ROUTING === "1";
+export const smartRoutingEnabled = process.env.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING === "1" &&
+  ((process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test") || localQmsProductionRouting);
 
 const qualificationRecord = process.env.NEXT_PUBLIC_FLUXDEX_QMS_QUALIFICATION;
 const qualificationDigest = process.env.NEXT_PUBLIC_FLUXDEX_QMS_QUALIFICATION_DIGEST;

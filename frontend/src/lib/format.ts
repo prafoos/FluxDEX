@@ -22,7 +22,21 @@ export function formatDisplayNumber(value: number, maximumFractionDigits = 6): s
   const threshold = 10 ** -precision;
   const sign = value < 0 ? "-" : "";
   if (Math.abs(value) < threshold / 2) return `${sign}<${threshold.toFixed(precision)}`;
-  const rounded = Number(value.toFixed(precision));
-  const display = rounded.toLocaleString(undefined, { maximumFractionDigits: precision });
-  return rounded === value ? display : `≈ ${display}`;
+  return Number(value.toFixed(precision)).toLocaleString(undefined, { maximumFractionDigits: precision });
+}
+
+export function formatRatio(numerator: bigint, denominator: bigint, numeratorDecimals: number, denominatorDecimals: number, maximumFractionDigits = 6): string {
+  if (numerator <= 0n || denominator <= 0n) return "—";
+  const precision = Math.max(0, Math.min(18, maximumFractionDigits));
+  const scale = 10n ** BigInt(precision);
+  const dividend = numerator * (10n ** BigInt(denominatorDecimals)) * scale;
+  const divisor = denominator * (10n ** BigInt(numeratorDecimals));
+  let scaled = dividend / divisor;
+  if ((dividend % divisor) * 2n >= divisor) scaled += 1n;
+  if (scaled === 0n) return `<${(1 / (10 ** precision)).toFixed(precision)}`;
+  const whole = scaled / scale;
+  const fraction = scaled % scale;
+  if (fraction === 0n) return whole.toString();
+  const digits = fraction.toString().padStart(precision, "0").replace(/0+$/, "");
+  return `${whole}.${digits}`;
 }

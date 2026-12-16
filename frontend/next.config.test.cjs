@@ -14,6 +14,10 @@ const keys = [
   "NEXT_PUBLIC_FLUXDEX_LOCAL_WALLET_TEST",
   "NEXT_PUBLIC_FLUXDEX_LOCAL_RELEASE",
   "FLUXDEX_BROWSER_OPERATOR",
+  "NEXT_PUBLIC_FLUXDEX_SMART_ROUTING",
+  "FLUXDEX_LOCAL_QMS_SMART_ROUTING",
+  "VERCEL",
+  "VERCEL_ENV",
 ];
 
 function readConfig(environment) {
@@ -87,4 +91,45 @@ test("the browser deployment UI is enabled only for explicitly opted-in QMS deve
   assert.equal(enabled.NEXT_PUBLIC_FLUXDEX_BROWSER_OPERATOR, "1");
   assert.equal(disabledForLocal.NEXT_PUBLIC_FLUXDEX_BROWSER_OPERATOR, "0");
   assert.equal(disabledForProduction.NEXT_PUBLIC_FLUXDEX_BROWSER_OPERATOR, "0");
+});
+
+test("smart routing is opt-in for development and blocked from production", () => {
+  const local = readConfig({
+    NODE_ENV: "development",
+    NEXT_PUBLIC_FLUXDEX_LOCAL_WALLET_TEST: "1",
+    NEXT_PUBLIC_FLUXDEX_SMART_ROUTING: "1",
+  });
+  const production = readConfig({
+    NODE_ENV: "production",
+    NEXT_PUBLIC_FLUXDEX_LOCAL_WALLET_TEST: "1",
+    NEXT_PUBLIC_FLUXDEX_SMART_ROUTING: "1",
+  });
+  const qmsDevelopment = readConfig({
+    NODE_ENV: "development",
+    NEXT_PUBLIC_FLUXDEX_LOCAL_WALLET_TEST: "0",
+    NEXT_PUBLIC_FLUXDEX_SMART_ROUTING: "1",
+  });
+
+  assert.equal(local.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING, "1");
+  assert.equal(production.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING, "0");
+  assert.equal(qmsDevelopment.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING, "1");
+});
+
+test("local QMS production builds enable routing only outside Vercel", () => {
+  const local = readConfig({
+    NODE_ENV: "production",
+    NEXT_PUBLIC_FLUXDEX_LOCAL_WALLET_TEST: "0",
+    FLUXDEX_LOCAL_QMS_SMART_ROUTING: "1",
+  });
+  const vercel = readConfig({
+    NODE_ENV: "production",
+    FLUXDEX_LOCAL_QMS_SMART_ROUTING: "1",
+    VERCEL: "1",
+    VERCEL_ENV: "production",
+  });
+
+  assert.equal(local.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING, "1");
+  assert.equal(local.NEXT_PUBLIC_FLUXDEX_LOCAL_QMS_SMART_ROUTING, "1");
+  assert.equal(vercel.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING, "0");
+  assert.equal(vercel.NEXT_PUBLIC_FLUXDEX_LOCAL_QMS_SMART_ROUTING, "0");
 });

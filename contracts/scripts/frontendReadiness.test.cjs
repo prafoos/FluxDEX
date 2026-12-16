@@ -22,6 +22,16 @@ test("accepts a nonempty FluxDEX shell and reports its HTTP status and bytes", a
   assert.equal(result.bytes, Buffer.byteLength(html));
 });
 
+test("waits on the selected localhost live origin", async () => {
+  await waitForFrontend({
+    origin: "http://localhost:3000",
+    request: async (url) => {
+      assert.equal(url, "http://localhost:3000/");
+      return response();
+    },
+  });
+});
+
 test("rejects an empty HTTP body", async () => {
   await assert.rejects(probeFrontend({ request: async () => response("") }), /empty body/);
 });

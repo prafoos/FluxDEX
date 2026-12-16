@@ -1,14 +1,28 @@
 import assert from "node:assert/strict";
-import { getAddress, maxUint256 } from "viem";
+import { formatUnits, getAddress, maxUint256 } from "viem";
 import {
   buildSwapRequest,
+  calculateRoutePriceImpact,
+  deteriorationBps,
   minimumOutput,
   parseSlippageBps,
   priceImpactBps,
+  priceImpactLevel,
+  quoteAcknowledgementIdentity,
+  requiresImpactAcknowledgement,
   quoteOutputAmount,
   validateSwapQuote,
   type SwapQuote,
 } from "../../frontend/src/lib/swapQuote";
+import { formatDisplayNumber, formatRatio } from "../../frontend/src/lib/format";
+import {
+  enumerateRouteCandidates,
+  evaluateRouteCandidate,
+  exactTwoHopConstantProduct,
+  selectBestRoute,
+  verifyRouterAmounts,
+  type RoutingPairSnapshot,
+} from "../../frontend/src/lib/routing";
 import { acceptDecimalInput, validateDecimalInput } from "../../frontend/src/lib/tokenPolicy";
 import { amountEligibility } from "../../frontend/src/lib/amountEligibility";
 
@@ -29,6 +43,8 @@ function quote(overrides: Partial<SwapQuote> = {}): SwapQuote {
     router,
     factory,
     pair,
+    pairs: Object.freeze([pair]),
+    intermediateOutputs: Object.freeze([]),
     inputToken: input,
     outputToken: output,
     inputIsNative: false,
@@ -48,6 +64,17 @@ function quote(overrides: Partial<SwapQuote> = {}): SwapQuote {
     deadline: 1_700_001_200n,
     approvalRequired: true,
     approvalTarget: input,
+    reserveSnapshots: Object.freeze([{
+      pair,
+      tokenIn: input,
+      tokenOut: output,
+      reserveIn: 10_000n,
+      reserveOut: 10_000n,
+    }]),
+    feeAdjustedIdealOutput: 906n,
+    unfeeAdjustedIdealOutput: 1_000n,
+    curveImpactBps: 940,
+    totalDeteriorationBps: 940,
     priceImpactBps: 100,
     protocolFeeBps: 30,
     ...overrides,
@@ -152,5 +179,158 @@ describe("Step 3.2 executable swap quotes", function () {
     assert.equal(tooHigh.insufficientBalance, true);
     const unavailable = amountEligibility("1", 18, undefined, "loading");
     assert.equal(unavailable.balanceUnavailable, true);
+  });
+
+  it("formats exact and rounded values with a single approximation symbol", function () {
+    assert.equal(formatDisplayNumber(183.061321, 6), "183.061321");
+    assert.equal(formatDisplayNumber(0.123456789, 4), "0.1235");
+    assert.equal(formatRatio(183061320506960634421n, 1_000000000000000000n, 18, 18, 6), "183.061321");
+  });
+
+  it("calculates direct audited WQMS/tUSDT impact independently", function () {
+    const reserveIn = 3050827105132037867n;
+    const reserveOut = 743230265846879261254n;
+    const amountIn = 1_000000000000000000n;
+    const actual = quoteOutputAmount(amountIn, reserveIn, reserveOut);
+    const snapshot = [{ pair, tokenIn: input, tokenOut: output, reserveIn, reserveOut }];
+    const impact = calculateRoutePriceImpact(amountIn, snapshot);
+    assert(impact);
+    assert.equal(actual, 183061320506960634421n);
+    assert.equal(impact.feeAdjustedIdealOutput, 242885142131733023060n);
+    assert.equal(impact.curveImpactBps, 2463);
+    assert.equal(impact.totalDeteriorationBps, 2485);
+  });
+
+  it("calculates a large reverse trade against the audited reserves", function () {
+    const reserveIn = 743230265846879261254n;
+    const reserveOut = 3050827105132037867n;
+    const amountIn = 29600385724255100000000n;
+    const snapshot = [{ pair, tokenIn: input, tokenOut: output, reserveIn, reserveOut }];
+    const impact = calculateRoutePriceImpact(amountIn, snapshot);
+    assert(impact);
+    assert.equal(impact.feeAdjustedIdealOutput, 121139768184844257867n);
+    assert.equal(impact.curveImpactBps, 9754);
+    assert.equal(impact.totalDeteriorationBps, 9755);
+  });
+
+  it("uses exact threshold boundaries and acknowledgement rules", function () {
+    assert.equal(priceImpactLevel(299), "normal");
+    assert.equal(priceImpactLevel(300), "elevated");
+    assert.equal(priceImpactLevel(499), "elevated");
+    assert.equal(priceImpactLevel(500), "high");
+    assert.equal(priceImpactLevel(999), "high");
+    assert.equal(priceImpactLevel(1000), "high");
+    assert.equal(priceImpactLevel(4999), "high");
+    assert.equal(priceImpactLevel(5000), "severe");
+    assert.equal(requiresImpactAcknowledgement(999), false);
+    assert.equal(requiresImpactAcknowledgement(1000), true);
+  });
+
+  it("binds acknowledgement identity to the exact reviewed quote", function () {
+    const base = quote();
+    const identity = quoteAcknowledgementIdentity(base);
+    assert.equal(quoteAcknowledgementIdentity(base), identity);
+    assert.notEqual(quoteAcknowledgementIdentity(quote({ amountIn: 1_001n })), identity);
+    assert.notEqual(quoteAcknowledgementIdentity(quote({ amountOutExpected: 994n })), identity);
+    assert.notEqual(quoteAcknowledgementIdentity(quote({ expiresAt: base.expiresAt + 1 })), identity);
+  });
+
+  it("calculates mixed-hop fee-adjusted and unfee-adjusted metrics", function () {
+    const snapshots = [
+      { pair, tokenIn: input, tokenOut: output, reserveIn: 10_000n, reserveOut: 10_000n },
+      { pair, tokenIn: output, tokenOut: input, reserveIn: 10_000n, reserveOut: 10_000n },
+    ];
+    const impact = calculateRoutePriceImpact(1_000n, snapshots);
+    assert(impact);
+    assert.equal(impact.curveImpactBps, 1670);
+    assert.equal(impact.totalDeteriorationBps, 1720);
+  });
+
+  it("returns unavailable impact for missing reserves", function () {
+    assert.equal(calculateRoutePriceImpact(1_000n, []), undefined);
+    assert.equal(calculateRoutePriceImpact(1_000n, [{
+      pair, tokenIn: input, tokenOut: output, reserveIn: 0n, reserveOut: 10_000n,
+    }]), undefined);
+  });
+
+  it("enumerates direct and two-hop routes and rejects repeated assets", function () {
+    const wqms = getAddress(`0x${"a".repeat(40)}`);
+    const usdc = getAddress(`0x${"b".repeat(40)}`);
+    const usdt = getAddress(`0x${"c".repeat(40)}`);
+    const snapshots: readonly RoutingPairSnapshot[] = [
+      { pair: pair, factory, token0: wqms, token1: usdc, reserve0: 3n * 10n ** 18n, reserve1: 2n * 10n ** 18n },
+      { pair: router, factory, token0: wqms, token1: usdt, reserve0: 3n * 10n ** 18n, reserve1: 743n * 10n ** 18n },
+      { pair: getAddress(`0x${"d".repeat(40)}`), factory, token0: usdc, token1: usdt, reserve0: 100n * 10n ** 18n, reserve1: 99n * 10n ** 18n },
+    ];
+    assert.equal(enumerateRouteCandidates(wqms, wqms, [wqms, usdc, usdt], snapshots).length, 0);
+    const candidates = enumerateRouteCandidates(wqms, usdc, [wqms, usdc, usdt], snapshots);
+    assert.equal(candidates.length, 2);
+  });
+
+  it("selects direct or two-hop by exact highest final output", function () {
+    const wqms = getAddress(`0x${"a".repeat(40)}`);
+    const usdc = getAddress(`0x${"b".repeat(40)}`);
+    const usdt = getAddress(`0x${"c".repeat(40)}`);
+    const directPair = pair;
+    const bridgePair = router;
+    const stablePair = getAddress(`0x${"d".repeat(40)}`);
+    const snapshots: readonly RoutingPairSnapshot[] = [
+      { pair: directPair, factory, token0: wqms, token1: usdc, reserve0: 3n * 10n ** 18n, reserve1: 2n * 10n ** 18n },
+      { pair: bridgePair, factory, token0: wqms, token1: usdt, reserve0: 3n * 10n ** 18n, reserve1: 743n * 10n ** 18n },
+      { pair: stablePair, factory, token0: usdc, token1: usdt, reserve0: 100n * 10n ** 18n, reserve1: 99n * 10n ** 18n },
+    ];
+    const candidates = enumerateRouteCandidates(wqms, usdc, [wqms, usdc, usdt], snapshots);
+    const evaluations = candidates.map((candidate) => evaluateRouteCandidate(10n ** 18n, candidate, snapshots)).filter((item) => item !== undefined);
+    assert.equal(selectBestRoute(evaluations)?.candidate.path.length, 3);
+  });
+
+  it("prefers fewer hops when exact output is equal", function () {
+    const wqms = getAddress(`0x${"a".repeat(40)}`);
+    const usdc = getAddress(`0x${"b".repeat(40)}`);
+    const direct = { pair, factory, token0: wqms, token1: usdc, reserve0: 10_000n, reserve1: 10_000n };
+    const directCandidate = Object.freeze({
+      path: Object.freeze([wqms, usdc]),
+      pairs: Object.freeze([pair]),
+    });
+    const evaluation = evaluateRouteCandidate(1_000n, directCandidate, [direct]);
+    assert(evaluation);
+    const tied = { ...evaluation };
+    assert.equal(selectBestRoute([tied, evaluation])?.candidate.path.length, 2);
+  });
+
+  it("verifies intermediate router amounts and rejects mismatches", function () {
+    const wqms = getAddress(`0x${"a".repeat(40)}`);
+    const usdc = getAddress(`0x${"b".repeat(40)}`);
+    const usdt = getAddress(`0x${"c".repeat(40)}`);
+    const snapshots: readonly RoutingPairSnapshot[] = [
+      { pair, factory, token0: wqms, token1: usdc, reserve0: 3n * 10n ** 18n, reserve1: 2n * 10n ** 18n },
+      { pair: router, factory, token0: wqms, token1: usdt, reserve0: 3n * 10n ** 18n, reserve1: 743n * 10n ** 18n },
+      { pair: getAddress(`0x${"d".repeat(40)}`), factory, token0: usdc, token1: usdt, reserve0: 100n * 10n ** 18n, reserve1: 99n * 10n ** 18n },
+    ];
+    const candidate = enumerateRouteCandidates(wqms, usdc, [wqms, usdc, usdt], snapshots).find((item) => item.path.length === 3);
+    assert(candidate);
+    const evaluation = evaluateRouteCandidate(10n ** 18n, candidate, snapshots);
+    assert(evaluation);
+    assert.equal(verifyRouterAmounts(10n ** 18n, candidate, [
+      10n ** 18n,
+      evaluation.intermediateOutputs[0],
+      evaluation.finalOutput,
+    ], evaluation), true);
+    assert.equal(verifyRouterAmounts(10n ** 18n, candidate, [
+      10n ** 18n,
+      evaluation.intermediateOutputs[0]! + 1n,
+      evaluation.finalOutput,
+    ], evaluation), false);
+  });
+
+  it("rejects Step 52 decimal formatting error exactly", function () {
+    const raw = 4074739821293639n;
+    assert.equal(raw / 10n ** 18n, 0n);
+    assert.equal(formatUnits(raw, 18), "0.004074739821293639");
+  });
+
+  it("rejects zero or reserve-exceeding hop outputs", function () {
+    assert.equal(exactTwoHopConstantProduct(0n, 10_000n, 10_000n), 0n);
+    assert.equal(exactTwoHopConstantProduct(1n, 1n, 1n), 0n);
   });
 });

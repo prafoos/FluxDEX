@@ -2,7 +2,7 @@
 
 import { getAccount, getConnections, getConnectorClient, getPublicClient, watchAccount, watchConnections } from "@wagmi/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { encodeFunctionData, isAddress, keccak256, numberToHex, parseEther, toBytes, type Abi, type ContractFunctionParameters, type Hash } from "viem";
+import { encodeFunctionData, isAddress, keccak256, numberToHex, parseEther, toBytes, type Address, type Abi, type ContractFunctionParameters, type Hash } from "viem";
 import { sendTransaction } from "viem/actions";
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useAccount, useConfig, usePublicClient, type Connector } from "wagmi";
@@ -294,6 +294,14 @@ function useDeploymentService() {
             assertRouterSettlement(receipt, {
               ...expected, account: operation.identity.account, recipient,
               router: expected.to, pair, wrapper,
+              route: typeof operation.intent.route === "object" && Array.isArray(operation.intent.route)
+                ? operation.intent.route as Address[] : undefined,
+              pairs: typeof operation.intent.pairs === "object" && Array.isArray(operation.intent.pairs)
+                ? operation.intent.pairs as Address[] : undefined,
+              intermediateOutputs: typeof operation.intent.intermediateOutputs === "object" &&
+                Array.isArray(operation.intent.intermediateOutputs)
+                ? (operation.intent.intermediateOutputs as string[]).map((output) => BigInt(output))
+                : undefined,
             });
           }
         }

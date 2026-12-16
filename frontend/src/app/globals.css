@@ -167,6 +167,7 @@ a:hover { color: var(--blue-dark); }
 .amount-top { color: var(--secondary); }
 .amount-entry { display: flex; align-items: center; gap: 8px; }
 .amount-entry input { width: 100%; min-width: 0; border: 0; outline: 0; font-size: clamp(24px, 2.1vw, 35px); line-height: 1.15; font-weight: 750; background: transparent; }
+.amount-entry input.long-amount { font-size: clamp(16px, 1.55vw, 22px); }
 .amount-entry input::placeholder { color: #49638b; opacity: 1; }
 .max-btn { min-height: 24px; margin-left: 5px; color: var(--blue-dark); font-size: 12px; font-weight: 800; }
 .max-btn:disabled { color: var(--secondary); }
@@ -262,6 +263,9 @@ button.selected { border-color: var(--blue-dark); color: var(--blue-dark); font-
 .review-rows strong { min-width: 0; max-width: 65%; text-align: right; overflow-wrap: anywhere; }
 .review-address { font-family: ui-monospace, monospace; }
 .quote-details { display: flex; justify-content: space-between; gap: 6px; margin-block: 8px; }
+.quote-details span { min-width: 0; overflow-wrap: anywhere; }
+.impact-acknowledgement { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; }
+.impact-acknowledgement input { margin-top: 2px; flex: none; }
 .warning-text { color: var(--warning); }
 .toast { position: fixed; z-index: 50; top: max(12px, env(safe-area-inset-top)); right: 12px; width: min(360px,calc(100% - 24px)); display: flex; gap: 10px; align-items: start; padding: 9px 11px; box-shadow: var(--shadow); overflow-wrap: anywhere; }
 .toast > svg { flex: none; color: var(--blue); }

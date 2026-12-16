@@ -6,12 +6,12 @@ const localRpcUrl = "http://127.0.0.1:8545";
 const startupTimeoutMs = 300_000;
 const firstRequestTimeoutMs = 240_000;
 
-async function probeFrontend({ timeoutMs = firstRequestTimeoutMs, signal, request = fetch, onResponse } = {}) {
+async function probeFrontend({ origin = frontendOrigin, timeoutMs = firstRequestTimeoutMs, signal, request = fetch, onResponse } = {}) {
   const started = performance.now();
   const timeout = AbortSignal.timeout(timeoutMs);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
-    const response = await request(frontendOrigin + "/", { redirect: "manual", signal: requestSignal });
+    const response = await request(origin + "/", { redirect: "manual", signal: requestSignal });
     if (response.status !== 200 || response.redirected) {
       await response.body?.cancel();
       throw new Error(`Expected HTTP 200 from FluxDEX /, received ${response.status}.`);
@@ -35,7 +35,7 @@ async function probeFrontend({ timeoutMs = firstRequestTimeoutMs, signal, reques
 
 async function waitForFrontend({
   deadline = performance.now() + startupTimeoutMs, requestTimeoutMs = firstRequestTimeoutMs, intervalMs = 2_000,
-  signal, request, onResponse,
+  origin = frontendOrigin, signal, request, onResponse,
 } = {}) {
   let refused;
   for (;;) {
@@ -45,7 +45,7 @@ async function waitForFrontend({
       throw new Error("FluxDEX HTTP readiness deadline exceeded." + (refused ? " Last result: connection refused." : ""));
     }
     try {
-      return await probeFrontend({ timeoutMs: Math.min(requestTimeoutMs, remaining), signal, request, onResponse });
+      return await probeFrontend({ origin, timeoutMs: Math.min(requestTimeoutMs, remaining), signal, request, onResponse });
     } catch (error) {
       signal?.throwIfAborted();
       if (performance.now() >= deadline) throw new Error("FluxDEX HTTP readiness deadline exceeded.", { cause: error });

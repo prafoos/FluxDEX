@@ -32,7 +32,9 @@ export const wagmiConfig = getDefaultConfig({
   chains: [selectedChain],
   transports: { [selectedChain.id]: selectedTransport },
   ssr: true,
-  ...(browserDeploymentOperator || qmsQualificationEnabled
+  ...(!localWalletAcceptance
     ? { wallets: [{ groupName: "Browser wallets", wallets: [rabbyWallet, injectedWallet] }] }
-    : walletConnectProjectId ? {} : { wallets: [{ groupName: "Browser wallets", wallets: [injectedWallet] }] }),
+    : browserDeploymentOperator || qmsQualificationEnabled
+      ? { wallets: [{ groupName: "Browser wallets", wallets: [rabbyWallet, injectedWallet] }] }
+      : walletConnectProjectId ? {} : { wallets: [{ groupName: "Browser wallets", wallets: [injectedWallet] }] }),
 });

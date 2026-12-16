@@ -17,7 +17,18 @@ export function assertSubmittedIntent(
 
 export function assertRouterSettlement(
   receipt: Pick<TransactionReceipt, "status" | "logs">,
-  intent: { data: Hex; value: bigint; account: Address; recipient: Address; router: Address; pair: Address; wrapper: Address },
+  intent: {
+    data: Hex;
+    value: bigint;
+    account: Address;
+    recipient: Address;
+    router: Address;
+    pair: Address;
+    wrapper: Address;
+    route?: readonly Address[];
+    pairs?: readonly Address[];
+    intermediateOutputs?: readonly bigint[];
+  },
 ) {
   const { router, pair, wrapper, account, recipient: expectedRecipient } = intent;
   const fail = () => new Error("The canonical receipt does not match the reviewed router settlement.");
@@ -48,6 +59,48 @@ export function assertRouterSettlement(
       const [input, minimum, path, recipient] = nativeInput
         ? [intent.value, ...call.args]
         : call.args;
+      if (path.length > 2) {
+        if (intent.route && intent.route.length === path.length &&
+            intent.route.some((address, index) => !same(address, path[index]))) throw fail();
+        if (!intent.pairs || intent.pairs.length !== path.length - 1 ||
+            intent.pairs.some((address) => same(address, zeroAddress))) throw fail();
+        if (intent.intermediateOutputs &&
+            intent.intermediateOutputs.length !== path.length - 2) throw fail();
+        if (nativeInput ? !same(path[0], wrapper) : intent.value !== 0n) throw fail();
+        if (nativeOutput && !same(path[path.length - 1], wrapper)) throw fail();
+        if (!same(recipient, expectedRecipient)) throw fail();
+        const swaps = parseEventLogs({ abi: pairAbi, eventName: "Swap", logs: receipt.logs });
+        let previousOutput: bigint | undefined =
+          nativeInput ? intent.value : call.args[0];
+        for (let index = 0; index < intent.pairs.length; index++) {
+          const pairAddress = intent.pairs[index];
+          const hopSwaps = swaps.filter((event) => same(event.address, pairAddress));
+          if (hopSwaps.length !== 1) throw fail();
+          const hop = hopSwaps[0];
+          const { sender, to, amount0In, amount1In, amount0Out, amount1Out } = hop.args;
+          const inputIsToken0 = path[index].toLowerCase() < path[index + 1].toLowerCase();
+          const received = inputIsToken0 ? amount0In : amount1In;
+          const output = inputIsToken0 ? amount1Out : amount0Out;
+          const wrongOutput = inputIsToken0 ? amount0Out : amount1Out;
+          const expectedRecipientForHop = index + 1 < intent.pairs.length
+            ? intent.pairs[index + 1]
+            : nativeOutput ? router : expectedRecipient;
+          if (!same(sender, router) || !same(to, expectedRecipientForHop) ||
+              wrongOutput !== 0n || output <= 0n ||
+              (index === 0
+                ? nativeInput ? received !== intent.value : received !== call.args[0]
+                : previousOutput !== undefined && received !== previousOutput)) throw fail();
+          if (intent.intermediateOutputs && index < intent.intermediateOutputs.length &&
+              intent.intermediateOutputs[index] !== output) throw fail();
+          previousOutput = output;
+        }
+        if (previousOutput === undefined || previousOutput < minimum) throw fail();
+        if (nativeOutput) {
+          requireTransfer(wrapper, intent.pairs[intent.pairs.length - 1], router, previousOutput);
+          requireWithdrawal(previousOutput);
+        }
+        return;
+      }
       // The write guard currently authorizes only one pair. Its verified
       // token0/token1 ordering matches the address ordering used by _swap.
       if (path.length !== 2 || same(path[0], path[1]) || !same(recipient, expectedRecipient) ||

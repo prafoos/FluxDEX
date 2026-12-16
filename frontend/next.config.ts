@@ -10,6 +10,12 @@ const browserDeploymentOperator =
 
 const qualification = process.env.NODE_ENV === "development" && !localWalletAcceptance && !browserDeploymentOperator &&
   process.env.FLUXDEX_QMS_QUALIFICATION === "1";
+const developmentSmartRouting =
+  (process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test") &&
+  process.env.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING === "1";
+const localQmsProductionRouting = process.env.NODE_ENV === "production" &&
+  process.env.FLUXDEX_LOCAL_QMS_SMART_ROUTING === "1" &&
+  !process.env.VERCEL && !process.env.VERCEL_ENV;
 
 const nextConfig: NextConfig = {
   env: {
@@ -20,6 +26,8 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_FLUXDEX_QMS_QUALIFICATION: qualification ? process.env.FLUXDEX_QMS_QUALIFICATION_RECORD ?? "" : "",
     NEXT_PUBLIC_FLUXDEX_QMS_QUALIFICATION_DIGEST: qualification ? process.env.FLUXDEX_QMS_QUALIFICATION_DIGEST ?? "" : "",
     NEXT_PUBLIC_FLUXDEX_BROWSER_OPERATOR: browserDeploymentOperator ? "1" : "0",
+    NEXT_PUBLIC_FLUXDEX_SMART_ROUTING: developmentSmartRouting || localQmsProductionRouting ? "1" : "0",
+    NEXT_PUBLIC_FLUXDEX_LOCAL_QMS_SMART_ROUTING: localQmsProductionRouting ? "1" : "0",
   },
   webpack(config) {
     config.resolve.alias = {
