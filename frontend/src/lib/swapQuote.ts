@@ -142,6 +142,14 @@ export function requiresImpactAcknowledgement(curveImpactBps: number): boolean {
   return Number.isInteger(curveImpactBps) && curveImpactBps >= 1_000;
 }
 
+export function isSwapRouteAvailable(
+  amountOut: bigint | undefined,
+  smartRouting: boolean,
+  directPoolFunded: boolean,
+): boolean {
+  return amountOut !== undefined && amountOut > 0n && (smartRouting || directPoolFunded);
+}
+
 export function quoteAcknowledgementIdentity(quote: SwapQuote): string {
   return canonicalQuoteIdentity({
     account: quote.recipient,

@@ -53,6 +53,7 @@ export function useSwap(from: Token | undefined, to: Token | undefined, amount: 
     curveImpactBps: number;
     totalDeteriorationBps: number;
   }>();
+  const [liveRouteQuoteKey, setLiveRouteQuoteKey] = useState<string>();
   const quoteSequence = useRef(0);
   const [debouncedAmount, setDebouncedAmount] = useState(amount);
   useEffect(() => {
@@ -65,6 +66,7 @@ export function useSwap(from: Token | undefined, to: Token | undefined, amount: 
   const amountIn = useMemo(() => {
     try { return debouncedAmount && fromAddress && from ? parseTokenAmount(debouncedAmount, from.decimals) : 0n; } catch { return 0n; }
   }, [debouncedAmount, from?.decimals, fromAddress]);
+  const currentLiveRouteQuoteKey = `${cacheScopeKey}:${fromAddress?.toLowerCase() ?? ""}:${toAddress?.toLowerCase() ?? ""}:${amountIn}`;
   const path = fromAddress && toAddress && fromAddress.toLowerCase() !== toAddress.toLowerCase()
     ? [fromAddress, toAddress] as const : undefined;
 
@@ -126,8 +128,13 @@ export function useSwap(from: Token | undefined, to: Token | undefined, amount: 
       setLiveRouteOutput(undefined);
       setLiveRouteAddresses(undefined);
       setLiveRouteImpact(undefined);
+      setLiveRouteQuoteKey(undefined);
       return;
     }
+    setLiveRouteOutput(undefined);
+    setLiveRouteAddresses(undefined);
+    setLiveRouteImpact(undefined);
+    setLiveRouteQuoteKey(undefined);
     let cancelled = false;
     void (async () => {
       try {
@@ -197,23 +204,27 @@ export function useSwap(from: Token | undefined, to: Token | undefined, amount: 
             curveImpactBps: selected.curveImpactBps,
             totalDeteriorationBps: selected.totalDeteriorationBps,
           });
+          setLiveRouteQuoteKey(currentLiveRouteQuoteKey);
         }
       } catch {
         if (!cancelled) {
           setLiveRouteOutput(undefined);
           setLiveRouteAddresses(undefined);
           setLiveRouteImpact(undefined);
+          setLiveRouteQuoteKey(undefined);
         }
       }
     })();
     return () => { cancelled = true; };
   }, [smartRoutingEnabled, active, ready, publicClient, state, debouncedAmount,
-      amountIn, fromAddress, toAddress, from?.native, to?.native, factoryAddress, routerAddress]);
+      amountIn, fromAddress, toAddress, from?.native, to?.native, factoryAddress, routerAddress,
+      cacheScopeKey, currentLiveRouteQuoteKey]);
 
   useEffect(() => {
     quoteSequence.current++;
     setQuote(undefined);
     setQuoteError(undefined);
+    setIsQuoting(false);
   }, [fromAddress, toAddress, amount, slippage, account, cacheScopeKey]);
 
   useEffect(() => {
@@ -246,29 +257,31 @@ export function useSwap(from: Token | undefined, to: Token | undefined, amount: 
       debouncedAmount, amount, slippage]);
 
   async function prepareQuote(): Promise<SwapQuote> {
-    if (!ready || !from || !to || !path) throw new Error("Choose two different eligible assets.");
-    if (!account || !publicClient || !routerAddress || !factoryAddress || !fromAddress || !toAddress ||
-        amount !== debouncedAmount || amountIn <= 0n) throw new Error("Connect a wallet and enter a valid positive amount.");
-    if (from.native) {
-      const [balance, fees] = await Promise.all([
-        publicClient.getBalance({ address: account }),
-        publicClient.estimateFeesPerGas(),
-      ]);
-      if (balance < amountIn) throw new Error("Insufficient balance.");
-      const maximum = nativeMaxAmount(balance, nativeMaxGas.swap, fees.maxFeePerGas ?? fees.gasPrice);
-      if (maximum === undefined) throw new Error("Unable to verify the QMS gas reserve.");
-      if (amountIn > maximum) throw new Error("Insufficient QMS for gas.");
-    } else {
-      const balance = await publicClient.readContract({
-        address: fromAddress, abi: erc20Abi, functionName: "balanceOf", args: [account],
-      });
-      if (balance < amountIn) throw new Error("Insufficient balance.");
-    }
     const sequence = ++quoteSequence.current;
     setQuoteError(undefined);
     setIsQuoting(true);
     setQuote(undefined);
     try {
+      if (!ready || !from || !to || !path) throw new Error("Choose two different eligible assets.");
+      if (!account || !publicClient || !routerAddress || !factoryAddress || !fromAddress || !toAddress ||
+          amount !== debouncedAmount || amountIn <= 0n) {
+        throw new Error("Connect a wallet and enter a valid positive amount.");
+      }
+      if (from.native) {
+        const [balance, fees] = await Promise.all([
+          publicClient.getBalance({ address: account }),
+          publicClient.estimateFeesPerGas(),
+        ]);
+        if (balance < amountIn) throw new Error("Insufficient balance.");
+        const maximum = nativeMaxAmount(balance, nativeMaxGas.swap, fees.maxFeePerGas ?? fees.gasPrice);
+        if (maximum === undefined) throw new Error("Unable to verify the QMS gas reserve.");
+        if (amountIn > maximum) throw new Error("Insufficient QMS for gas.");
+      } else {
+        const balance = await publicClient.readContract({
+          address: fromAddress, abi: erc20Abi, functionName: "balanceOf", args: [account],
+        });
+        if (balance < amountIn) throw new Error("Insufficient balance.");
+      }
       const slippageBps = parseSlippageBps(slippage);
       const blockNumber = await publicClient.getBlockNumber({ cacheTime: 0 });
       if (state.status !== "ready" || blockNumber < state.blockNumber) {
@@ -453,11 +466,11 @@ export function useSwap(from: Token | undefined, to: Token | undefined, amount: 
       setQuote(captured);
       return captured;
     } catch (caught) {
-      const message = errorMessage(caught);
+      const message = errorMessage(caught).trim() || "Unable to prepare a swap quote. Refresh the quote and try again.";
       if (sequence === quoteSequence.current) setQuoteError(message);
       throw new Error(message);
     } finally {
-      setIsQuoting(false);
+      if (sequence === quoteSequence.current) setIsQuoting(false);
     }
   }
 
@@ -630,14 +643,17 @@ export function useSwap(from: Token | undefined, to: Token | undefined, amount: 
     }
   }
 
+  const hasCurrentLiveRoute = liveRouteQuoteKey === currentLiveRouteQuoteKey;
   return {
     quote: ready && amount === debouncedAmount
       ? smartRoutingEnabled
-        ? liveRouteOutput
+        ? hasCurrentLiveRoute ? liveRouteOutput : undefined
         : quote?.amountOutExpected ?? currentOutput
       : undefined,
     reviewedQuote: ready ? quote : undefined,
-    route: liveRouteAddresses ?? quote?.route,
+    route: smartRoutingEnabled
+      ? hasCurrentLiveRoute ? liveRouteAddresses : undefined
+      : quote?.route,
     prepareQuote,
     isQuoting,
     quoteError: ready ? quoteError || (quoteData.error ? errorMessage(quoteData.error) : undefined) : undefined,
@@ -649,13 +665,20 @@ export function useSwap(from: Token | undefined, to: Token | undefined, amount: 
     swap,
     amountIn,
     nativeMax,
-    priceImpact: liveRouteImpact?.curveImpactBps !== undefined
-      ? liveRouteImpact.curveImpactBps / 100
+    priceImpact: smartRoutingEnabled
+      ? hasCurrentLiveRoute && liveRouteImpact?.curveImpactBps !== undefined
+        ? liveRouteImpact.curveImpactBps / 100 : undefined
       : liveMetrics?.curveImpactBps !== undefined ? liveMetrics.curveImpactBps / 100 : undefined,
-    curveImpactBps: liveRouteImpact?.curveImpactBps ?? liveMetrics?.curveImpactBps,
-    totalDeteriorationBps: liveRouteImpact?.totalDeteriorationBps ?? liveMetrics?.totalDeteriorationBps,
+    curveImpactBps: smartRoutingEnabled
+      ? hasCurrentLiveRoute ? liveRouteImpact?.curveImpactBps : undefined
+      : liveMetrics?.curveImpactBps,
+    totalDeteriorationBps: smartRoutingEnabled
+      ? hasCurrentLiveRoute ? liveRouteImpact?.totalDeteriorationBps : undefined
+      : liveMetrics?.totalDeteriorationBps,
     feeAdjustedIdealOutput: liveMetrics?.feeAdjustedIdealOutput,
-    minimumReceived: (smartRoutingEnabled ? liveRouteOutput : currentOutput) !== undefined
+    minimumReceived: (smartRoutingEnabled
+      ? hasCurrentLiveRoute ? liveRouteOutput : undefined
+      : currentOutput) !== undefined
       ? (smartRoutingEnabled ? liveRouteOutput! : currentOutput!) * 9950n / 10_000n
       : undefined,
     rate: ready && currentOutput && amountIn > 0n && from && to

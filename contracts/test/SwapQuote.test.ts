@@ -4,6 +4,7 @@ import {
   buildSwapRequest,
   calculateRoutePriceImpact,
   deteriorationBps,
+  isSwapRouteAvailable,
   minimumOutput,
   parseSlippageBps,
   priceImpactBps,
@@ -224,6 +225,31 @@ describe("Step 3.2 executable swap quotes", function () {
     assert.equal(priceImpactLevel(5000), "severe");
     assert.equal(requiresImpactAcknowledgement(999), false);
     assert.equal(requiresImpactAcknowledgement(1000), true);
+  });
+
+  it("allows funded multi-hop quotes without a funded direct pool", function () {
+    assert.equal(isSwapRouteAvailable(100n, false, true), true);
+    assert.equal(isSwapRouteAvailable(100n, false, false), false);
+    assert.equal(isSwapRouteAvailable(100n, true, false), true);
+    assert.equal(isSwapRouteAvailable(undefined, true, false), false);
+    assert.equal(isSwapRouteAvailable(0n, true, false), false);
+
+    const bridge = getAddress(`0x${"7".repeat(40)}`);
+    const secondPair = getAddress(`0x${"8".repeat(40)}`);
+    const multiHop = quote({
+      pair: secondPair,
+      pairs: Object.freeze([pair, secondPair]),
+      intermediateOutputs: Object.freeze([997n]),
+      route: Object.freeze([input, bridge, output]),
+      tokenOrdering: Object.freeze(["0", "1"] as const),
+      reserveSnapshots: Object.freeze([
+        { pair, tokenIn: input, tokenOut: bridge, reserveIn: 10_000n, reserveOut: 10_000n },
+        { pair: secondPair, tokenIn: bridge, tokenOut: output, reserveIn: 10_000n, reserveOut: 10_000n },
+      ]),
+    });
+    const current = { chainId: 19480, deploymentIdentity: "deployment-1", account, now: 1_700_000_000_000 };
+    assert.doesNotThrow(() => validateSwapQuote(multiHop, current));
+    assert.deepEqual(buildSwapRequest(multiHop).args[2], [input, bridge, output]);
   });
 
   it("binds acknowledgement identity to the exact reviewed quote", function () {

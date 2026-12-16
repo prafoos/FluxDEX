@@ -22,10 +22,12 @@ import type { Token, ToastState } from "@/types";
 import {
   priceImpactLevel,
   quoteAcknowledgementIdentity,
+  isSwapRouteAvailable,
   requiresImpactAcknowledgement,
   type SwapQuote,
 } from "@/lib/swapQuote";
 import { suggestedInputForCurveImpact } from "@/lib/routing";
+import { smartRoutingEnabled } from "@/lib/walletEnvironment";
 
 function AmountInput({ token, amount, balance, maxAmount, onChange, onChoose }: {
   token?: Token; amount: string; balance?: bigint; maxAmount?: bigint; onChange: (value: string) => void; onChoose: () => void;
@@ -68,7 +70,9 @@ export function SwapPanel({ notify, active, visit, pools }: { notify: (toast: To
   const fromBalance = useTokenBalance(from, active);
   const toBalance = useTokenBalance(to, active);
   const swap = useSwap(from, to, amount, slippage, active);
-  const output = pool?.status !== "funded" || !to || !amount || swap.quote === undefined ? "" : formatTokenAmount(swap.quote, to.decimals);
+  const routeAvailable = isSwapRouteAvailable(swap.quote, smartRoutingEnabled, pool?.status === "funded");
+  const output = !routeAvailable || !to || !amount || swap.quote === undefined
+    ? "" : formatTokenAmount(swap.quote, to.decimals);
   const reportedQuoteError = useRef<string | undefined>(undefined);
 
   useEffect(() => {
@@ -163,11 +167,11 @@ export function SwapPanel({ notify, active, visit, pools }: { notify: (toast: To
     invalidAmount ? "Invalid amount" :
     insufficientBalance ? "Insufficient balance" :
     insufficientNativeGas ? "Insufficient QMS for gas" :
-    pool?.status !== "funded" ? (pool ? poolLabels[pool.status] : "Finding pool…") :
+    !smartRoutingEnabled && pool?.status !== "funded" ? (pool ? poolLabels[pool.status] : "Finding pool…") :
     !output ? "No route found" : "Swap";
   const actionDisabled = !pairReady || !canWrite || swap.isSwapping || swap.isQuoting ||
     swap.operationBusy || zeroAmount || invalidAmount || insufficientBalance || insufficientNativeGas ||
-    amountValidation.balanceUnavailable || pool?.status !== "funded" || !isConnected || !output;
+    amountValidation.balanceUnavailable || !routeAvailable || !isConnected || !output;
   return (
     <section className="trade-card swap-card" data-pool-block={pool?.blockNumber.toString()} data-pool-status={pool?.status}>
       <div className="panel-title"><span className="panel-icon"><ArrowLeftRight aria-hidden="true" /></span><div><h2>Swap</h2><p>Swap tokens on QMS</p></div><button className="icon-btn" aria-label="Swap settings" aria-expanded={showSettings} onClick={() => setShowSettings(!showSettings)}><Settings2 size={19} /></button></div>
