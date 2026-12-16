@@ -16,6 +16,7 @@ const keys = [
   "FLUXDEX_BROWSER_OPERATOR",
   "NEXT_PUBLIC_FLUXDEX_SMART_ROUTING",
   "FLUXDEX_LOCAL_QMS_SMART_ROUTING",
+  "NEXT_PUBLIC_FLUXDEX_QMS_PRODUCTION_SMART_ROUTING",
   "VERCEL",
   "VERCEL_ENV",
 ];
@@ -35,6 +36,25 @@ function readConfig(environment) {
       else process.env[key] = value;
     }
     delete require.cache[configPath];
+  }
+}
+
+function readWalletEnvironment(environment) {
+  const previous = new Map(keys.map((key) => [key, process.env[key]]));
+  for (const key of keys) {
+    if (Object.hasOwn(environment, key)) process.env[key] = environment[key];
+    else delete process.env[key];
+  }
+  const walletEnvironmentPath = require.resolve("./src/lib/walletEnvironment.ts");
+  delete require.cache[walletEnvironmentPath];
+  try {
+    return require(walletEnvironmentPath);
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    delete require.cache[walletEnvironmentPath];
   }
 }
 
@@ -93,7 +113,7 @@ test("the browser deployment UI is enabled only for explicitly opted-in QMS deve
   assert.equal(disabledForProduction.NEXT_PUBLIC_FLUXDEX_BROWSER_OPERATOR, "0");
 });
 
-test("smart routing is opt-in for development and blocked from production", () => {
+test("smart routing is opt-in for development and enabled for Vercel production only", () => {
   const local = readConfig({
     NODE_ENV: "development",
     NEXT_PUBLIC_FLUXDEX_LOCAL_WALLET_TEST: "1",
@@ -103,16 +123,45 @@ test("smart routing is opt-in for development and blocked from production", () =
     NODE_ENV: "production",
     NEXT_PUBLIC_FLUXDEX_LOCAL_WALLET_TEST: "1",
     NEXT_PUBLIC_FLUXDEX_SMART_ROUTING: "1",
+    VERCEL: "1",
+    VERCEL_ENV: "production",
   });
   const qmsDevelopment = readConfig({
     NODE_ENV: "development",
     NEXT_PUBLIC_FLUXDEX_LOCAL_WALLET_TEST: "0",
     NEXT_PUBLIC_FLUXDEX_SMART_ROUTING: "1",
   });
+  const vercelProduction = readConfig({
+    NODE_ENV: "production",
+    VERCEL: "1",
+    VERCEL_ENV: "production",
+  });
+  const vercelPreview = readConfig({
+    NODE_ENV: "production",
+    VERCEL: "1",
+    VERCEL_ENV: "preview",
+  });
+  const otherProduction = readConfig({ NODE_ENV: "production" });
 
   assert.equal(local.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING, "1");
-  assert.equal(production.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING, "0");
+  assert.equal(production.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING, "1");
   assert.equal(qmsDevelopment.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING, "1");
+  assert.equal(vercelProduction.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING, "1");
+  assert.equal(vercelProduction.NEXT_PUBLIC_FLUXDEX_QMS_PRODUCTION_SMART_ROUTING, "1");
+  assert.equal(vercelPreview.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING, "0");
+  assert.equal(vercelPreview.NEXT_PUBLIC_FLUXDEX_QMS_PRODUCTION_SMART_ROUTING, "0");
+  assert.equal(otherProduction.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING, "0");
+  assert.equal(otherProduction.NEXT_PUBLIC_FLUXDEX_QMS_PRODUCTION_SMART_ROUTING, "0");
+
+  assert.equal(readWalletEnvironment({
+    NODE_ENV: "production",
+    NEXT_PUBLIC_FLUXDEX_SMART_ROUTING: "1",
+    NEXT_PUBLIC_FLUXDEX_QMS_PRODUCTION_SMART_ROUTING: "1",
+  }).smartRoutingEnabled, true);
+  assert.equal(readWalletEnvironment({
+    NODE_ENV: "production",
+    NEXT_PUBLIC_FLUXDEX_SMART_ROUTING: "1",
+  }).smartRoutingEnabled, false);
 });
 
 test("local QMS production builds enable routing only outside Vercel", () => {
@@ -125,7 +174,7 @@ test("local QMS production builds enable routing only outside Vercel", () => {
     NODE_ENV: "production",
     FLUXDEX_LOCAL_QMS_SMART_ROUTING: "1",
     VERCEL: "1",
-    VERCEL_ENV: "production",
+    VERCEL_ENV: "preview",
   });
 
   assert.equal(local.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING, "1");

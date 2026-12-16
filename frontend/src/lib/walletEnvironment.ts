@@ -31,8 +31,11 @@ export const walletNetwork = localWalletAcceptance
   : qmsIdentity;
 const localQmsProductionRouting = process.env.NODE_ENV === "production" &&
   process.env.NEXT_PUBLIC_FLUXDEX_LOCAL_QMS_SMART_ROUTING === "1";
+const qmsProductionRouting = process.env.NODE_ENV === "production" &&
+  process.env.NEXT_PUBLIC_FLUXDEX_QMS_PRODUCTION_SMART_ROUTING === "1";
 export const smartRoutingEnabled = process.env.NEXT_PUBLIC_FLUXDEX_SMART_ROUTING === "1" &&
-  ((process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test") || localQmsProductionRouting);
+  ((process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test") ||
+    localQmsProductionRouting || qmsProductionRouting);
 
 const qualificationRecord = process.env.NEXT_PUBLIC_FLUXDEX_QMS_QUALIFICATION;
 const qualificationDigest = process.env.NEXT_PUBLIC_FLUXDEX_QMS_QUALIFICATION_DIGEST;
