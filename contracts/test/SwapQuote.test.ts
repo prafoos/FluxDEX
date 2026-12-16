@@ -252,6 +252,83 @@ describe("Step 3.2 executable swap quotes", function () {
     assert.deepEqual(buildSwapRequest(multiHop).args[2], [input, bridge, output]);
   });
 
+  it("builds and validates the QMS-to-tUSDC WQMS/tUSDT/tUSDC review quote", function () {
+    const wqms = getAddress("0x521ebf81ead7ff68fb07790a3143a1c3308ca5d9");
+    const usdc = getAddress("0xbf65dc8d5b9e3de4c1d32e34385f72fe7ea12415");
+    const usdt = getAddress("0x84e5d11fc1cba4613cc4a2f5dcbef658456cbbcd");
+    const qmsUsdc = getAddress("0xc9908e81d02552afd475390f19ea1ae465b6423c");
+    const qmsUsdt = getAddress("0xb0bd4aff8c9d8311b5a6f6e48a65d5e5b3368ec3");
+    const usdtUsdc = getAddress("0x856fd012adf6a71b23729baac8e691c58e003be4");
+    const qmsFactory = getAddress("0x618bad8c14e97fa47b1c860030e7c917df1b86bc");
+    const snapshots: readonly RoutingPairSnapshot[] = [
+      { pair: qmsUsdc, factory: qmsFactory, token0: wqms, token1: usdc, reserve0: 3_000_809_635_486_287_786n, reserve1: 2_130_567_199_415_388_361n },
+      { pair: qmsUsdt, factory: qmsFactory, token0: wqms, token1: usdt, reserve0: 3_050_827_105_132_037_867n, reserve1: 743_230_265_846_879_261_254n },
+      { pair: usdtUsdc, factory: qmsFactory, token0: usdt, token1: usdc, reserve0: 100_500_000_000_000_000_000n, reserve1: 99_503_972_696_109_892_188n },
+    ];
+    const amountIn = 10n ** 18n;
+    const candidates = enumerateRouteCandidates(wqms, usdc, [wqms, usdc, usdt], snapshots);
+    const evaluations = candidates
+      .map((candidate) => evaluateRouteCandidate(amountIn, candidate, snapshots))
+      .filter((evaluation) => evaluation !== undefined);
+    const selected = selectBestRoute(evaluations);
+    assert(selected);
+    assert.deepEqual(selected.candidate.path, [wqms, usdt, usdc]);
+    assert.equal(formatUnits(selected.finalOutput, 18), "64.169271583907080026");
+
+    const reserveSnapshots = selected.candidate.pairs.map((pairAddress, index) => {
+      const snapshot = snapshots.find((item) => item.pair.toLowerCase() === pairAddress.toLowerCase());
+      assert(snapshot);
+      const tokenIn = selected.candidate.path[index]!;
+      return {
+        pair: pairAddress,
+        tokenIn,
+        tokenOut: selected.candidate.path[index + 1]!,
+        reserveIn: tokenIn.toLowerCase() === snapshot.token0.toLowerCase() ? snapshot.reserve0 : snapshot.reserve1,
+        reserveOut: tokenIn.toLowerCase() === snapshot.token0.toLowerCase() ? snapshot.reserve1 : snapshot.reserve0,
+      };
+    });
+    const impact = calculateRoutePriceImpact(amountIn, reserveSnapshots);
+    assert(impact);
+    const now = 1_700_000_000_000;
+    const captured = quote({
+      pair: usdtUsdc,
+      pairs: selected.candidate.pairs,
+      intermediateOutputs: selected.intermediateOutputs,
+      inputToken: wqms,
+      outputToken: usdc,
+      inputIsNative: true,
+      route: selected.candidate.path,
+      tokenOrdering: Object.freeze(selected.candidate.path.slice(0, -1).map((token, index) =>
+        token.toLowerCase() < selected.candidate.path[index + 1]!.toLowerCase() ? "0" as const : "1" as const)),
+      amountIn,
+      amountOutExpected: selected.finalOutput,
+      amountOutMinimum: minimumOutput(selected.finalOutput, 50),
+      recipient: getAddress("0xe627f012c94f304ebe83a3ec476a3ea33cc7b716"),
+      nativeValue: amountIn,
+      blockNumber: 141_416n,
+      createdAt: now,
+      expiresAt: now + 60_000,
+      deadline: BigInt(Math.floor(now / 1000) + 1_200),
+      approvalRequired: false,
+      approvalTarget: wqms,
+      reserveSnapshots,
+      feeAdjustedIdealOutput: impact.feeAdjustedIdealOutput,
+      unfeeAdjustedIdealOutput: impact.unfeeAdjustedIdealOutput,
+      curveImpactBps: impact.curveImpactBps,
+      totalDeteriorationBps: impact.totalDeteriorationBps,
+      priceImpactBps: impact.totalDeteriorationBps,
+    });
+    const current = { chainId: 19480, deploymentIdentity: "deployment-1", account: captured.recipient, now };
+    assert.doesNotThrow(() => validateSwapQuote(captured, current));
+    assert.equal(buildSwapRequest(captured).functionName, "swapExactQMSForTokens");
+    assert.deepEqual(buildSwapRequest(captured).args[1], [wqms, usdt, usdc]);
+    assert.equal(requiresImpactAcknowledgement(captured.curveImpactBps), true);
+    assert.throws(() => validateSwapQuote({
+      ...captured,
+      intermediateOutputs: [...selected.intermediateOutputs, selected.finalOutput],
+    }, current), /The quote route does not match its pair and intermediate-hop evidence/);
+  });
+
   it("binds acknowledgement identity to the exact reviewed quote", function () {
     const base = quote();
     const identity = quoteAcknowledgementIdentity(base);

@@ -105,7 +105,7 @@ export function evaluateRouteCandidate(
     if (reserveIn <= 0n || reserveOut <= 0n) return undefined;
     const output = exactTwoHopConstantProduct(actual, reserveIn, reserveOut);
     if (output <= 0n || output >= reserveOut) return undefined;
-    intermediateOutputs.push(output);
+    if (index < candidate.path.length - 2) intermediateOutputs.push(output);
     actual = output;
     feeIdeal = feeIdeal * 997n * reserveOut / (reserveIn * 1000n);
     unfeeIdeal = unfeeIdeal * reserveOut / reserveIn;
